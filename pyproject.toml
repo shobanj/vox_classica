@@ -1,0 +1,30 @@
+[project]
+name = "vox-classica"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "edge-tts>=7.2.8",
+    "ffmpeg-python>=0.2.0",
+    "httpx>=0.28.1",
+    "imageio-ffmpeg>=0.6.0",
+    "litellm>=1.102.1",
+    "msgpack>=1.2.4",
+    "numpy>=2.5.3",
+    "parler-tts @ git+https://github.com/huggingface/parler-tts.git",
+    "pydantic>=2.13.5",
+    "pydub>=0.25.1",
+    "python-dotenv>=1.2.3",
+    "rich>=15.0.0",
+    "scipy>=1.18.1",
+    "soundfile>=0.14.0",
+    "torch>=2.2.0",
+    "tqdm>=4.70.1",
+]
+
+[tool.uv]
+override-dependencies = [
+    "tokenizers>=0.20.0,<0.21",
+    "transformers==4.46.1",
+]
