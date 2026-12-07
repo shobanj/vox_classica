@@ -58,6 +58,10 @@ class VoiceProfile(BaseModel):
     seed_dialogue: str = ""      # Characteristic line from the text used to synthesize the seed voice
     reference_audio_path: str = "" # Path to generated .wav reference audio on disk
     same_voice_as: str = ""      # Character tag whose voice this character shares (first-person narrator)
+    age_estimate: int = 0        # best estimate of the age in years (0 = unknown)
+    age_basis: str = ""          # what the estimate rests on, e.g. "says she is 79"
+    relationships: str = ""      # e.g. "mother of Sudhakar; grandmother of Abinaya"
+    inferred: str = ""           # fields filled by inference rather than stated in the text, and why
 
 
 class CharacterVariant(BaseModel):

@@ -88,8 +88,13 @@ def _accent_group(accent: str) -> str:
     return DEFAULT_ACCENT
 
 
-def _target_ages(age_range: str) -> list[int]:
-    """Indices into AGE_ORDER that suit a profile age_range like 'young_adult (18-30)'."""
+def _target_ages(age_range: str, estimate: int = 0) -> list[int]:
+    """Indices into AGE_ORDER that suit a profile age (years if known, else a label like 'young_adult (18-30)')."""
+    if estimate >= 13:
+        base = min(len(AGE_ORDER) - 1, max(0, estimate // 10 - 1))
+        other = base + 1 if estimate % 10 >= 5 else base - 1
+        order = [base, other, base - 1 if other == base + 1 else base + 1]
+        return [i for i in order if 0 <= i < len(AGE_ORDER)]
     a = (age_range or "").lower()
     if a.startswith("child") or a.startswith("teen"):
         return [0]
@@ -238,7 +243,7 @@ class VoiceMatcher:
             gender = vp.gender
             unknown_accent = (vp.accent or "unknown").lower() in ("", "unknown")
             group = story_accent if unknown_accent else _accent_group(vp.accent)
-            ages = _target_ages(vp.age_range)
+            ages = _target_ages(vp.age_range, vp.age_estimate)
             bad: set[str] = set()      # speakers whose clip could not be fetched
             clip = None
             for _ in range(8):
@@ -262,7 +267,7 @@ class VoiceMatcher:
                 vp.seed_dialogue = f.read().strip()
             vp.reference_audio_path = clip.replace("\\", "/")
             if log:
-                log(f"{c.tag} ({gender}/{vp.age_range}/{vp.accent or 'unknown'}) -> "
+                log(f"{c.tag} ({gender}/{vp.age_estimate or vp.age_range}/{vp.accent or 'unknown'}) -> "
                     f"{pick['accent']} {pick['gender']} {AGE_ORDER[pick['age']]} [{pick['id']}] <{tier}>")
         for c in shared:   # e.g. a first-person narrator speaks with that character's own voice
             src = by_tag[c.base_voice_profile.same_voice_as].base_voice_profile

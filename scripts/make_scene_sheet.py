@@ -23,7 +23,7 @@ with open(f"data/scripts/{args.story}.jsonl", encoding="utf-8") as f:
     nodes = [ScriptNode(**json.loads(line)) for line in f if line.strip()]
 by_index = {n.node_index: n for n in nodes}
 
-sheet = build_scene_sheet(nodes, os.environ["MODEL"], progress_callback=print)
+sheet = build_scene_sheet(nodes, os.environ["MODEL"], progress_callback=lambda m, *_: print(m))
 sheet = {"node_count": len(nodes), **sheet}
 out = f"data/scenes/{args.story}.json"
 os.makedirs(os.path.dirname(out), exist_ok=True)

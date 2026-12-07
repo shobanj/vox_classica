@@ -2,7 +2,7 @@
 One-time setup for the Common Voice voice library (see src/audio/voice_matcher.py).
 
 Downloads validated.tsv + clip_durations.tsv from VOICE_SOURCE (.env, e.g.
-http://192.168.68.64/www/voices/cv-corpus-27.0-2026-09-11/en), loads the labelled, single-accent
+http://your-server/voices/cv-corpus-XX.X-YYYY-MM-DD/en), loads the labelled, single-accent
 clips into SQLite (data/voices/voices.db) and deletes the TSVs. Clips themselves are NOT bulk
 downloaded: the matcher fetches only the voices chosen for a story, on demand.
 

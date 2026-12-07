@@ -44,6 +44,17 @@ NATIVE_CLAUSES = {
 }
 
 
+# other accents get the same framing: "Native <Language> speaker from <place>, speaking English with a <strength> accent"
+NATIVE_LANGS = {
+    "romanian": ("Romanian", "Transylvania"), "russian": ("Russian", "Moscow"), "french": ("French", "Paris"),
+    "italian": ("Italian", "Rome"), "dutch": ("Dutch", "Amsterdam"), "spanish": ("Spanish", "Madrid"),
+    "polish": ("Polish", "Warsaw"), "hungarian": ("Hungarian", "Budapest"), "greek": ("Greek", "Athens"),
+    "swedish": ("Swedish", "Stockholm"), "norwegian": ("Norwegian", "Oslo"), "portuguese": ("Portuguese", "Lisbon"),
+    "turkish": ("Turkish", "Istanbul"), "bulgarian": ("Bulgarian", "Sofia"), "czech": ("Czech", "Prague"),
+    "slovak": ("Slovak", "Bratislava"), "serbian": ("Serbian", "Belgrade"), "japanese": ("Japanese", "Tokyo"),
+    "chinese": ("Chinese", "Beijing"), "arabic": ("Arabic", "Cairo"),
+}
+
 STRENGTHS = ["slight", "moderate", "thick"]
 # guidance_scale per strength: how strictly ElevenLabs follows the description. Lighter accents get a lower value
 # so they come out natural, not exaggerated. Override with ELEVENLABS_DESIGN_GUIDANCE_SLIGHT / _MODERATE / _THICK.
@@ -82,6 +93,9 @@ def _native_clause(accent: str, region: Optional[dict], strength: str = "thick")
         return f"Native Indian English speaker, with a {strength} Indian English accent."
     if a in NATIVE_CLAUSES:
         return NATIVE_CLAUSES[a]
+    if a in NATIVE_LANGS:
+        lang, place = NATIVE_LANGS[a]
+        return f"Native {lang} speaker from {place}, speaking English with a {strength} {lang} accent."
     return f"Speaks English with a {a.replace('_', ' ')} accent." if a and a != "unknown" else ""
 
 
@@ -125,7 +139,9 @@ AGE_TEMPLATES = [
     ("adult", "{who} in {pos} late thirties"),
 ]
 TIMBRE = ("husky", "raspy", "rasp", "gravel", "deep", "low", "high-pitched", "high pitch", "soft", "thin", "nasal",
-          "boom", "quaver", "shrill", "warm", "smooth", "breathy", "crisp", "booming", "reedy", "mellow", "bright")
+          "boom", "quaver", "shrill", "warm", "smooth", "breathy", "crisp", "booming", "reedy", "mellow", "bright",
+          "harsh", "metallic", "hoarse", "sharp", "cold", "intonation", "unsettling", "menacing", "drawl", "clipped",
+          "singsong", "sing-song", "cadence", "lilt")
 
 
 def _who(gender: str, age_range: str) -> str:
@@ -136,9 +152,23 @@ def _who(gender: str, age_range: str) -> str:
     return "boy" if child else "man"
 
 
-def _age_phrase(gender: str, age_range: str) -> str:
+DECADES = {1: "teens", 2: "twenties", 3: "thirties", 4: "forties", 5: "fifties", 6: "sixties",
+           7: "seventies", 8: "eighties", 9: "nineties"}
+
+
+def _decade_phrase(n: int) -> str:
+    part = "early" if n % 10 <= 3 else "mid" if n % 10 <= 6 else "late"
+    return f"{part}-{DECADES.get(n // 10, 'seventies')}" if part == "mid" else f"{part} {DECADES.get(n // 10, 'seventies')}"
+
+
+def _age_phrase(gender: str, age_range: str, estimate: int = 0) -> str:
     a = (age_range or "").lower()
     who = _who(gender, age_range)
+    pos = "her" if gender == "female" else "his"
+    if estimate >= 20:
+        return f"{who} in {pos} {_decade_phrase(estimate)}"
+    if estimate >= 13:
+        return f"teenage {who}"
     for key, tpl in AGE_TEMPLATES:
         if a.startswith(key):
             return tpl.format(who=who, pos="her" if gender == "female" else "his")
@@ -148,13 +178,14 @@ def _age_phrase(gender: str, age_range: str) -> str:
 def _timbre_notes(notes: str) -> str:
     """Keep only the parts of the profile notes that describe how the voice sounds, not what it does in a scene."""
     clauses = [x.strip() for x in re.split(r"[;,.]", notes or "") if x.strip()]
-    return "; ".join(x for x in clauses if any(t in x.lower() for t in TIMBRE))[:200]
+    situational = re.compile(r"\b(during|when|while|after|before|moment|scene|noted)\b", re.I)   # what happens, not how it sounds
+    return "; ".join(x for x in clauses if any(t in x.lower() for t in TIMBRE) and not situational.search(x))[:200]
 
 
 def describe(c: Character, accent: str, region: Optional[dict] = None) -> str:
     vp = c.base_voice_profile
     narrator = bool(c.is_narrator or c.tag == "NARRATOR")
-    phrase = _age_phrase(vp.gender, vp.age_range)
+    phrase = _age_phrase(vp.gender, vp.age_range, vp.age_estimate)
     clause = _native_clause(accent, region, accent_strength(c))
     article = "An" if phrase[0] in "aeiou" else "A"
     parts = ([clause] if clause else []) + [f"{article} {phrase}."]
@@ -184,7 +215,10 @@ def design_needed(c: Character) -> bool:
 
 
 class VoiceDesigner:
-    def __init__(self, story: str, api_key: Optional[str] = None):
+    def __init__(self, story: str, api_key: Optional[str] = None, reuse_existing: bool = False):
+        # reuse_existing: a character who already has a designed voice in this story keeps it even if the description
+        # has since changed, so a book sounds the same in every part. To redesign one, delete its folder.
+        self.reuse_existing = reuse_existing
         self.key = api_key or os.getenv("ELEVENLABS_API_KEY")
         if not self.key:
             raise RuntimeError("ELEVENLABS_API_KEY is not set in .env")
@@ -209,6 +243,26 @@ class VoiceDesigner:
                         "-ar", "24000", "-ac", "1", out_wav], check=True)
         os.remove(mp3)
 
+    @staticmethod
+    def _suits_gender(wav: str, vp) -> bool:
+        """Can this earlier designed voice still be used for the character? Uses the gender recorded with the design;
+        voices made before that was recorded are judged by pitch, the same test used when a design is chosen."""
+        from src.audio.voice_matcher import clip_pitch_hz
+        try:
+            with open(os.path.join(os.path.dirname(wav), "design.json"), encoding="utf-8") as f:
+                made_for = json.load(f).get("gender")
+        except Exception:
+            made_for = None
+        if made_for in ("male", "female") and vp.gender in ("male", "female"):
+            return made_for == vp.gender
+        if vp.gender not in ("male", "female"):
+            return True
+        # old voice with no recorded gender: only a clear contradiction rules it out (a deep male voice kept as the
+        # closest available, like the Count's, must survive; a low voice is not reused for a woman)
+        hz = clip_pitch_hz(wav)
+        male_max = MALE_MAX_HZ + 40.0 + 60.0
+        return hz <= 0 or (hz >= FEMALE_MIN_HZ if vp.gender == "female" else hz <= male_max)
+
     def _make(self, c: Character, accent: str, region: Optional[dict], log: Optional[Callable[[str], None]]) -> str:
         from src.audio.voice_matcher import clip_pitch_hz
         vp = c.base_voice_profile
@@ -220,20 +274,40 @@ class VoiceDesigner:
         wav, txt = os.path.join(d, "clip_1.wav"), os.path.join(d, "clip_1.txt")
         if os.path.exists(wav) and os.path.exists(txt):
             return wav
+        if self.reuse_existing:
+            import glob
+            old = sorted(glob.glob(os.path.join(DESIGN_DIR, self.story, f"{tag_slug}_*", "clip_1.wav")),
+                         key=os.path.getmtime)
+            old = [w for w in old if os.path.exists(w[:-4] + ".txt")]
+            kept = [w for w in old if self._suits_gender(w, vp)]
+            if len(kept) < len(old) and log:
+                log(f"  {c.tag} {c.canonical_name}: an earlier voice does not suit a {vp.gender} character; not reusing it")
+            if kept:
+                return kept[-1]
         os.makedirs(d, exist_ok=True)
         seed = int(hashlib.md5(c.tag.encode("utf-8")).hexdigest()[:6], 16)
         data = self._design(desc, seed, guidance)
         sample = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", data.get("text") or "")).strip()   # drop v3 [tags]
         chosen, reason = None, ""
+        tried = []                                               # (distance outside the gender's range, hz, cand, preview)
         for i, p in enumerate(data.get("previews", [])):
             cand = os.path.join(d, f"cand_{i}.wav")
             self._to_wav(p["audio_base_64"], cand)
             hz = clip_pitch_hz(cand)
-            fits = hz <= 0 or (hz >= FEMALE_MIN_HZ if vp.gender == "female" else hz <= MALE_MAX_HZ)
+            male_max = MALE_MAX_HZ + (40.0 if (vp.age_estimate >= 60 or (vp.age_range or "").lower().startswith("elder")) else 0.0)
+            fits = hz <= 0 or (hz >= FEMALE_MIN_HZ if vp.gender == "female" else hz <= male_max)
+            off = 0.0 if fits else (FEMALE_MIN_HZ - hz if vp.gender == "female" else hz - male_max)
+            tried.append((off, hz, cand, p))
             if chosen is None and fits:
                 chosen, reason = (cand, p), f"{hz:.0f} Hz"
+        if chosen is None and tried:
+            # none fits: the credits are already spent, so use the candidate closest to the range, and say so
+            off, hz, cand, p = min(tried, key=lambda t: t[0])
+            chosen, reason = (cand, p), f"{hz:.0f} Hz (closest; outside the {vp.gender} range by {off:.0f} Hz)"
+            if log:
+                log(f"  warning: no candidate for {c.tag} {c.canonical_name} fit a {vp.gender} voice; using the closest ({hz:.0f} Hz)")
         if chosen is None:
-            raise RuntimeError(f"no candidate voice fit the gender for {c.tag}")
+            raise RuntimeError(f"voice design returned no candidates for {c.tag}")
         os.replace(chosen[0], wav)
         for f in os.listdir(d):
             if f.startswith("cand_"):
@@ -242,11 +316,12 @@ class VoiceDesigner:
             f.write(sample)
         with open(os.path.join(d, "design.json"), "w", encoding="utf-8") as f:
             json.dump({"description": desc, "voice_id": chosen[1].get("generated_voice_id"), "seed": seed, "guidance": guidance,
-                       "pitch": reason}, f, indent=2)
+                       "pitch": reason, "gender": vp.gender}, f, indent=2)
         return wav
 
     def design_cast(self, characters: list[Character], log: Optional[Callable[[str], None]] = None,
-                    story_text: str = "", model_name: str = "") -> list[Character]:
+                    story_text: str = "", model_name: str = "",
+                    progress: Optional[Callable[..., None]] = None) -> list[Character]:
         known = Counter((c.base_voice_profile.accent or "").lower() for c in characters
                         if (c.base_voice_profile.accent or "unknown").lower() not in ("", "unknown"))
         story_accent = known.most_common(1)[0][0] if known else ""
@@ -258,7 +333,10 @@ class VoiceDesigner:
         if log and region:
             log(f"Region for Indian-accented voices: {region['language']}, {region.get('place', '')}")
         before = credits_left(self.key)
-        for c in (c for c in ordered if c not in shared):
+        own = [c for c in ordered if c not in shared]
+        for n_done, c in enumerate(own):
+            if progress:
+                progress(f"{c.canonical_name} ({n_done + 1}/{len(own)})", n_done, len(own))
             vp = c.base_voice_profile
             accent = vp.accent if (vp.accent or "unknown").lower() not in ("", "unknown") else story_accent
             wav = self._make(c, accent, region, log)
@@ -266,7 +344,7 @@ class VoiceDesigner:
                 vp.seed_dialogue = f.read().strip()
             vp.reference_audio_path = wav.replace("\\", "/")
             if log:
-                log(f"{c.tag} ({vp.gender}/{vp.age_range}/{accent or 'unknown'}) -> designed voice "
+                log(f"{c.tag} {c.canonical_name} ({vp.gender}/{vp.age_estimate or vp.age_range}/{accent or 'unknown'}) -> designed voice "
                     f"[{os.path.basename(os.path.dirname(wav))}]")
         for c in shared:
             src = by_tag[c.base_voice_profile.same_voice_as].base_voice_profile

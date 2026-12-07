@@ -16,6 +16,8 @@ pydub.AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 from src.models.schemas import ScriptNode, Character
 from src.audio.tts_driver import BaseTTSDriver, VoiceSettings
 from src.audio.pacing import line_speed
+from src import pronunciation
+from src.extractors.script_enricher import ENRICH_NARRATION
 
 
 class AudioStitcher:
@@ -116,6 +118,7 @@ class AudioStitcher:
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         force: bool = False,
         sheet: Optional[dict] = None,
+        pronunciation_story: Optional[str] = None,       # the book's table when story_name is one part of it
     ) -> tuple[str, str]:
         """
         Synthesizes all nodes (with per-node caching) and stitches them with
@@ -130,6 +133,7 @@ class AudioStitcher:
 
         voice_map = self._resolve_character_voices(characters)
         total_nodes = len(script_nodes)
+        respell = pronunciation.active(pronunciation.load(pronunciation_story or story_name))
 
         clip_paths: list[str] = []
 
@@ -145,14 +149,17 @@ class AudioStitcher:
             # directed text are part of the cache key so a retagged or re-paced line is never served stale
             base_speed = getattr(self.tts_driver, "speed", None)
             is_narration = node.node_type == "narration"
-            # narration is read neutrally: no mood tags (even if an older script has them) and a steady pace
-            text_for_tts = node.text if is_narration else (node.tts_text if node.tts_text else node.text)
+            # narration carries a mood tag only where the narrator was directed to feel something (selective mode);
+            # with ENRICH_NARRATION=off it is read plain at a steady pace, even if an older script has tags
+            directed = (not is_narration) or (ENRICH_NARRATION and node.tts_text and node.tts_text != node.text)
+            text_for_tts = node.tts_text if (directed and node.tts_text) else node.text
             if base_speed:
-                line_spd = line_speed(None, None) if is_narration else line_speed(node.tts_text, node.emotion)
+                line_spd = line_speed(node.tts_text, node.emotion) if directed else line_speed(None, None)
                 settings = dataclasses.replace(settings, speed=line_spd)
                 speed_slug = f"_s{int(round(line_spd * 100))}"
             else:
                 speed_slug = ""
+            text_for_tts = pronunciation.apply(text_for_tts, respell)     # approved respellings only
             text_slug = hashlib.md5(text_for_tts.encode("utf-8")).hexdigest()[:6]
             node_wav_path = os.path.join(
                 cache_dir, f"node_{node.node_index:04d}_{voice_slug}{speed_slug}_{text_slug}.wav")

@@ -30,9 +30,12 @@ args = ap.parse_args()
 lo, hi = (int(x) for x in args.nodes.split("-"))
 
 with open(f"data/scripts/{args.story}.jsonl", encoding="utf-8") as f:
-    nodes = [n for n in (ScriptNode(**json.loads(line)) for line in f if line.strip()) if lo <= n.node_index <= hi]
+    all_nodes = [ScriptNode(**json.loads(line)) for line in f if line.strip()]
+nodes = [n for n in all_nodes if lo <= n.node_index <= hi]
 with open(f"data/scenes/{args.story}.json", encoding="utf-8") as f:
     sheet = json.load(f)
+from src.audio.staging import assign_positions
+assign_positions(sheet, all_nodes)            # in memory only; the pipeline saves them into the sheet
 
 loaded = []
 for n in nodes:

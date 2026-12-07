@@ -41,6 +41,8 @@ class TextScrubber:
         }
         for old, new in replacements.items():
             text = text.replace(old, new)
+        # Gutenberg italics: _word_ and _several words._ -> plain words (the speech engine would otherwise see the marks)
+        text = re.sub(r'(?<![\w])_([^_\n]+?)_(?![\w])', r'\1', text)
         return text
 
     def _detect_start_line_in_chunk(self, chunk_lines: list, story_title: str) -> int:
@@ -66,7 +68,8 @@ class TextScrubber:
         response = completion(
             model=self.model_name,
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+            temperature=0.0,
+            fast=True,
         )
         result = response.choices[0].message.content.strip()
         if "NOT_FOUND" in result:
@@ -99,7 +102,8 @@ class TextScrubber:
         response = completion(
             model=self.model_name,
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.0
+            temperature=0.0,
+            fast=True,
         )
         result = response.choices[0].message.content.strip()
         if "NOT_FOUND" in result:
@@ -206,4 +210,78 @@ class TextScrubber:
         # Step 3: Remove excessive blank lines
         cleaned_text = re.sub(r'\n{3,}', '\n\n', cleaned_text)
 
+        # Step 4: the first line is always "Title, by Author" so the narrator opens with them
+        cleaned_text = self.ensure_title_line(raw_text, cleaned_text.strip(), story_title)
+
         return cleaned_text.strip()
+
+    # ---- title and author ------------------------------------------------------------------------------------
+    @staticmethod
+    def _author_from_metadata(raw_text: str) -> str:
+        """Author from a Project Gutenberg style 'Author: ...' line, as 'First Last' ('' if none)."""
+        m = re.search(r'(?im)^\s*Author:\s*(.+?)\s*$', raw_text[:6000])
+        if not m:
+            return ""
+        a = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', m.group(1)).strip(' ,;')
+        if ',' in a:                                    # "Connell, Richard" -> "Richard Connell"
+            last, first = (p.strip() for p in a.split(',', 1))
+            a = f"{first} {last}".strip()
+        return a
+
+    @staticmethod
+    def _tidy(s: str) -> str:
+        s = re.sub(r'\s+', ' ', s).strip(' ,.;:*_')
+        return s.title() if s.isupper() else s
+
+    def ensure_title_line(self, raw_text: str, cleaned: str, story_title: str = "") -> str:
+        """Make the first line of the cleaned text 'Title, by Author'.
+
+        A heading and byline already present (together on one line, or as a heading followed by 'by Author') are
+        merged into that form; the author otherwise comes from the source's 'Author:' metadata. If no author can be
+        found the first line is just the title."""
+        lines = cleaned.split('\n')
+        nonblank = [i for i, l in enumerate(lines) if l.strip()]
+        if not nonblank:
+            return cleaned
+        first = lines[nonblank[0]].strip()
+        if re.search(r',\s*by\s+\S', first, re.I):         # "The Retreat, By Jane Doe": already right
+            return cleaned
+
+        # a title line supplied at the top of the source file ("Dracula, Chapter I, by Bram Stoker") is used as it is
+        raw_first = next((l.strip() for l in raw_text.split('\n') if l.strip()), "")
+        if re.search(r',\s*by\s+\S', raw_first, re.I) and len(raw_first.split()) <= 14:
+            return raw_first + '\n\n' + cleaned
+
+        # a byline within the first few lines: "by O. Henry"
+        author, byline_idx = "", None
+        for i in nonblank[1:4]:
+            m = re.fullmatch(r'\s*by\s+(.+?)\s*', lines[i], re.I)
+            if m:
+                author, byline_idx = self._tidy(m.group(1)), i
+                break
+        if not author:
+            author = self._author_from_metadata(raw_text)
+
+        def looks_like_heading(t: str) -> bool:
+            return len(t.split()) <= 12 and not re.search(r'[.!?"\']$', t.strip()) or bool(
+                re.match(r'^[IVXLC]+\.\s+\S', t))
+
+        norm = lambda t: re.sub(r'[^a-z0-9 ]', '', re.sub(r'^[IVXLC]+\.\s+', '', t).lower()).strip()
+        title = ""
+        if looks_like_heading(first):
+            heading = re.sub(r'^[IVXLC]+\.\s+', '', first)           # "I. A SCANDAL IN BOHEMIA" -> the title
+            title = story_title if (heading.isupper() and story_title) else self._tidy(heading)
+            replace_first = True
+        else:
+            title = story_title
+            replace_first = False
+
+        head = f"{title}, by {author}" if (title and author) else (title or first)
+        if byline_idx is not None:
+            lines[byline_idx] = ""
+        if replace_first:
+            lines[nonblank[0]] = head
+            out = '\n'.join(lines)
+        else:
+            out = head + '\n\n' + cleaned
+        return re.sub(r'\n{3,}', '\n\n', out).strip()

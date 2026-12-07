@@ -273,7 +273,7 @@ class ScriptParser:
             if progress_callback:
                 progress_callback(
                     f"[cyan]Tagging paragraphs {batch_start+1}–{min(batch_start+PARA_BATCH, total)} "
-                    f"of {total} (batch {batch_num}/{total_batches})...[/cyan]"
+                    f"of {total} (batch {batch_num}/{total_batches})...[/cyan]", batch_num - 1, total_batches
                 )
 
             nodes = self._parse_batch(

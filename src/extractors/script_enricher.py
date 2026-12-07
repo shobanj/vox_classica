@@ -8,8 +8,13 @@ from src.models.schemas import ScriptNode
 
 console = Console()
 
-# Narration is read neutrally by default; set ENRICH_NARRATION=1 to give narration mood tags again
-ENRICH_NARRATION = os.getenv("ENRICH_NARRATION", "0") == "1"
+# Narration direction: "selective" (default) tags only the passages that carry feeling, about a quarter of them, so
+# scene-setting stays plain and the tagged lines stand out; "all" tags nearly every passage; "off" reads neutrally.
+# (ENRICH_NARRATION=1 is accepted as "all", 0 as "off".)
+_mode = os.getenv("ENRICH_NARRATION", "selective").strip().lower()
+NARRATION_MODE = {"0": "off", "off": "off", "1": "all", "all": "all"}.get(_mode, "selective")
+ENRICH_NARRATION = NARRATION_MODE != "off"
+MAX_TAGGED_FRACTION = float(os.getenv("NARRATION_TAG_FRACTION", "0.3"))
 
 # Supported Fish Audio & emotional expressiveness tags
 COMMON_EMOTIONS = [
@@ -69,7 +74,7 @@ class ScriptEnricher:
             if progress_callback:
                 progress_callback(
                     f"Enriching dialogue prosody ({current_count}/{total_dialogues})...",
-                    current_count,
+                    start_idx,
                     total_dialogues,
                 )
 
@@ -125,38 +130,63 @@ class ScriptEnricher:
         self,
         nodes: list[ScriptNode],
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
-        batch_size: int = 20,
+        batch_size: int = 16,
     ) -> list[ScriptNode]:
-        """Give narration lines a short direction tag (e.g. '[quietly wistful] ...') chosen from the story context."""
-        def _is_title(t: str) -> bool:   # e.g. "The Retreat, By Deepa Shoban": a short line with no sentence ending
+        """Direct the narrator: give a short mood tag to the narration passages that carry feeling.
+
+        Each passage is shown with its neighbours, including the emotion of nearby dialogue, so the narrator follows
+        what is happening. In "selective" mode the model must pick only passages that deserve a direction and rate their
+        strength; the strongest are kept, up to MAX_TAGGED_FRACTION of the batch."""
+        def _is_title(t: str) -> bool:   # e.g. "The Retreat, By Jane Doe": a short line with no sentence ending
             return len(t.split()) < 10 and not re.search(r"[.!?\"']$", t.strip()) and bool(re.search(r"\bby\b", t, re.I))
 
+        selective = NARRATION_MODE == "selective"
+        for n in nodes:                                     # idempotent: drop tags from an earlier pass
+            if n.node_type == "narration" and n.tts_text and n.tts_text != n.text:
+                n.tts_text, n.emotion = n.text, "neutral"
         idxs = [i for i, n in enumerate(nodes)
                 if n.node_type == "narration" and len(n.text.split()) >= 4 and not _is_title(n.text)]
+
+        def near(i: int) -> str:
+            lo, hi = max(0, i - 3), min(len(nodes), i + 3)
+            moods = [f"{nodes[j].speaker_name}: {nodes[j].emotion}" for j in range(lo, hi)
+                     if nodes[j].node_type == "dialogue" and nodes[j].emotion and nodes[j].emotion != "neutral"]
+            return ", ".join(moods[:4]) or "none"
+
         for start in range(0, len(idxs), batch_size):
             batch = idxs[start : start + batch_size]
             done = min(start + batch_size, len(idxs))
             if progress_callback:
-                progress_callback(f"Enriching narration mood ({done}/{len(idxs)})...", done, len(idxs))
+                progress_callback(f"Directing narration ({done}/{len(idxs)})...", start, len(idxs))
             blocks = []
             for i in batch:
-                prev = nodes[i - 1].text[:160] if i > 0 else "None"
-                nxt = nodes[i + 1].text[:160] if i + 1 < len(nodes) else "None"
+                before = " / ".join(nodes[j].text[:140] for j in range(max(0, i - 2), i)) or "None"
+                after = " / ".join(nodes[j].text[:140] for j in range(i + 1, min(len(nodes), i + 3))) or "None"
                 blocks.append(
                     f"NODE_INDEX: {nodes[i].node_index}\n"
-                    f"PRECEDING: {prev}\n"
+                    f"BEFORE: {before}\n"
+                    f"NEARBY DIALOGUE EMOTIONS: {near(i)}\n"
                     f"NARRATION: {nodes[i].text}\n"
-                    f"FOLLOWING: {nxt}"
+                    f"AFTER: {after}"
                 )
+            if selective:
+                rules = (
+                    "Most narration is scene-setting or plain action and must stay UNTAGGED: leave it out of your reply. "
+                    "Only include a passage when the narrator should audibly feel something: a confrontation, a quiet "
+                    "or tender moment, dread, shame, a joke, a turning point, a parting. At most about one passage in "
+                    "four. For each one you include give a direction of 1 to 3 words, and a strength from 1 (a light "
+                    "colouring) to 3 (a strong moment). Keep directions natural and restrained, e.g. \"softly\", "
+                    "\"wry\", \"tense, hushed\", \"tender\", \"dryly amused\", \"heavy\", \"quietly stern\". "
+                    "Never use shouting, sobbing or screaming for narration.\n"
+                )
+            else:
+                rules = ("Give every passage a direction of 1 to 4 words with an intensity where warranted; use "
+                         "\"neutral\" only for plain scene-setting with no feeling.\n")
             prompt = (
-                "You direct the narrator of an audio drama. A text-to-speech model performs each passage and "
-                "accepts a short free-form direction in brackets before it. For each NARRATION passage give the "
-                "direction the narrator should read it with: 1 to 4 words, with an INTENSITY where the moment "
-                'warrants it, e.g. "quietly wistful", "heavy with grief", "warm and tender", "tense, hushed", '
-                '"gently amused", "ominous", "trembling with anger", "bright and joyful", "slow and solemn". '
-                "Be expressive and dramatic: let the narrator feel the story, and match what is happening in this "
-                'passage and its neighbours. Use "neutral" only for plain scene-setting with no feeling.\n'
-                'Reply with a JSON array only, one element per passage: {"node_index": <int>, "mood": "<direction>"}.\n\n'
+                "You direct the narrator of an audio drama. A text-to-speech model performs each passage and accepts "
+                "a short free-form direction in brackets before it. The narrator is a storyteller who follows the "
+                "mood of the scene, not a documentary voice.\n" + rules +
+                'Reply with a JSON array only: {"node_index": <int>, "mood": "<direction>", "strength": <1-3>}.\n\n'
                 + "\n\n---\n\n".join(blocks)
             )
             try:
@@ -164,17 +194,23 @@ class ScriptEnricher:
                 raw = resp.choices[0].message.content.strip()
                 raw = re.sub(r"^```[a-z]*\s*", "", raw)
                 raw = re.sub(r"\s*```$", "", raw)
-                moods = {int(m["node_index"]): str(m.get("mood", "neutral")).lower().strip() for m in json.loads(raw)}
+                picks = []
+                for m in json.loads(raw):
+                    mood = str(m.get("mood", "neutral")).lower().strip()
+                    if mood != "neutral" and re.fullmatch(r"[a-z ,'-]{3,40}", mood):
+                        picks.append((int(m.get("strength", 2) or 2), int(m["node_index"]), mood))
             except Exception as e:
                 print(f"  [enricher] narration batch skipped, no mood tags: {type(e).__name__}: {str(e)[:150]}")
                 continue
+            if selective:
+                picks.sort(key=lambda x: -x[0])
+                picks = picks[: max(1, int(len(batch) * MAX_TAGGED_FRACTION))]
             by_index = {nodes[i].node_index: nodes[i] for i in batch}
-            for ni, mood in moods.items():
+            for _, ni, mood in picks:
                 node = by_index.get(ni)
-                if node is None or mood == "neutral" or not re.fullmatch(r"[a-z ,'-]{3,40}", mood):
-                    continue
-                node.emotion = mood
-                node.tts_text = f"[{mood}] {node.tts_text or node.text}"
+                if node is not None:
+                    node.emotion = mood
+                    node.tts_text = f"[{mood}] {node.text}"
         return nodes
 
     def _call_enricher_llm(self, items: list[dict]) -> list[dict]:

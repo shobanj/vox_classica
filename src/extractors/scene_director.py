@@ -159,7 +159,7 @@ def _thin_effects(effects: list[dict], total_nodes: int) -> list[dict]:
 def build_scene_sheet(
     nodes: list[ScriptNode],
     model_name: str,
-    progress_callback: Optional[Callable[[str], None]] = None,
+    progress_callback: Optional[Callable[..., None]] = None,       # (message, finished, total)
 ) -> dict:
     scenes: list[dict] = []
     effects: list[dict] = []
@@ -167,7 +167,7 @@ def build_scene_sheet(
     windows = [nodes[i:i + WINDOW] for i in range(0, len(nodes), WINDOW)]
     for w, window in enumerate(windows, 1):
         if progress_callback:
-            progress_callback(f"Scene sheet ({w}/{len(windows)})...")
+            progress_callback(f"Scene sheet ({w}/{len(windows)})...", w - 1, len(windows))
         first, last = window[0].node_index, window[-1].node_index
         previous = scenes[-1] if scenes else None
         result = _direct_window(window, previous, model_name)

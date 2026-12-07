@@ -28,6 +28,10 @@ def main():
     parser.add_argument("--no-sounds", action="store_true", help="Skip the scene sheet, ambience and sound effects")
     parser.add_argument("--rescene", action="store_true", help="Rebuild the scene sheet (data/scenes/<story>.json), overwriting hand edits")
     parser.add_argument("--force", action="store_true", help="Force re-generation of all phases and ignore cache")
+    parser.add_argument("--max-minutes", type=float, default=float(os.getenv("MAX_MINUTES", "20")),
+                        help="longest part, in minutes of audio; a longer text must be rendered part by part (0 = no limit)")
+    parser.add_argument("--part", type=int, default=0, help="render this numbered part of a long text (see --plan)")
+    parser.add_argument("--plan", action="store_true", help="show how a long text splits into parts, then stop")
     args = parser.parse_args()
 
     load_dotenv()
@@ -83,6 +87,35 @@ def main():
             progress.update(task, advance=10, description=f"[green]Phase 1 Complete!")
 
     # ------------------------------------------------------------------ #
+    #  Long texts: split into numbered parts of about --max-minutes each  #
+    # ------------------------------------------------------------------ #
+    from src import parts as _parts
+    book = args.story_name
+    with open(cleaned_file_path, "r", encoding="utf-8") as f:
+        book_text = f.read()
+    part_plan = _parts.plan_parts(book_text, args.max_minutes)
+    multi = len(part_plan) > 1
+    if multi:
+        _parts.write_parts(book, book_text, part_plan)
+        console.print(f"\n[bold]{book} is long: about {sum(p['minutes'] for p in part_plan):.0f} minutes, "
+                      f"{len(part_plan)} parts of up to {args.max_minutes:g} minutes[/bold]")
+        console.print(_parts.summary(part_plan))
+        if args.plan or not args.part:
+            console.print(f"\n[yellow]Render one part at a time: uv run vox_classica.py {book} --part N[/yellow]\n"
+                          f"[dim](the cast is found once for the whole book and shared by every part; "
+                          f"--max-minutes 0 renders it as one piece)[/dim]")
+            return
+        if not 1 <= args.part <= len(part_plan):
+            console.print(f"[red]--part must be between 1 and {len(part_plan)}[/red]")
+            return
+    elif args.part > 1:
+        console.print(f"[red]{book} is a single part; --part {args.part} does not exist[/red]")
+        return
+    if args.plan:
+        console.print(f"{book}: about {part_plan[0]['minutes']:.0f} minutes, one part")
+        return
+
+    # ------------------------------------------------------------------ #
     #  Phase 2.1 — Character Discovery                                    #
     # ------------------------------------------------------------------ #
     profiles_file_path = f"data/profiles/{args.story_name}.jsonl"
@@ -111,8 +144,8 @@ def main():
             from src.extractors.character_extractor import CharacterExtractor
             extractor = CharacterExtractor(model_name=model)
 
-            def update_progress2(msg):
-                progress.update(task2, description=msg)
+            from src.progress import updater
+            update_progress2 = updater(progress, task2)
 
             characters = extractor.discover_characters(
                 cleaned_text, progress_callback=update_progress2
@@ -168,11 +201,21 @@ def main():
             from src.extractors.character_extractor import CharacterExtractor
             extractor = CharacterExtractor(model_name=model)
 
-            def update_progress3(msg):
-                progress.update(task3, description=msg)
+            from src.progress import updater
+            update_progress3 = updater(progress, task3)
+
+            # Question-driven retrieval over a cached index of the story; falls back to name matching if no
+            # embedding model is available (e.g. Ollama not running)
+            story_index = None
+            try:
+                from src.extractors.story_index import StoryIndex
+                story_index = StoryIndex.load_or_build(
+                    cleaned_text, args.story_name, log=lambda m: progress.update(task3, description=f"[cyan]Phase 2.2: {m}"))
+            except Exception as e:
+                console.print(f"[yellow]Story index unavailable ({e}); profiling from name matches only.[/yellow]")
 
             full_characters = extractor.profile_characters(
-                cleaned_text, discovered, progress_callback=update_progress3
+                cleaned_text, discovered, progress_callback=update_progress3, index=story_index
             )
 
             # Overwrite JSONL with full Character records (includes VoiceProfile)
@@ -256,7 +299,7 @@ def main():
 
                     updated_chars = generator.generate_cast_seeds(
                         chars_to_seed,
-                        story_name=args.story_name,
+                        story_name=unit,
                         progress_callback=update_progress_seed,
                         force=args.force,
                     )
@@ -291,16 +334,25 @@ def main():
                     c.get("canonical_name", ""),
                     c.get("role", ""),
                     vp.get("gender", ""),
-                    vp.get("age_range", ""),
+                    (f"{vp['age_estimate']} ({vp.get('age_range', '').split(' ')[0]})" if vp.get("age_estimate")
+                     else vp.get("age_range", "")),
                     vp.get("accent", ""),
                     seed_label,
                 )
     console.print(table)
 
+    # From here on, everything is per part (script, scenes, sounds, speech, mix); the cast, voices and
+    # pronunciations stay those of the whole book.
+    unit = _parts.unit_name(book, args.part if multi else None)
+    part_text_path = _parts.part_path(book, args.part) if multi else cleaned_file_path
+    if multi:
+        console.print(f"[bold cyan]Part {args.part} of {len(part_plan)}: {part_plan[args.part - 1]['label']} "
+                      f"(~{part_plan[args.part - 1]['minutes']:g} min) -> {unit}[/bold cyan]")
+
     # ------------------------------------------------------------------ #
     #  Phase 3 — Script Parsing & Phase 3.5 Script Enrichment             #
     # ------------------------------------------------------------------ #
-    script_file_path = f"data/scripts/{args.story_name}.jsonl"
+    script_file_path = f"data/scripts/{unit}.jsonl"
 
     with Progress(
         SpinnerColumn(spinner_name="line"),
@@ -334,14 +386,14 @@ def main():
                 for line in f:
                     full_characters.append(Character(**json.loads(line)))
 
-            with open(cleaned_file_path, "r", encoding="utf-8") as f:
+            with open(part_text_path, "r", encoding="utf-8") as f:
                 cleaned_text = f.read()
 
             from src.extractors.script_parser import ScriptParser
             parser = ScriptParser(model_name=model)
 
-            def update_progress4(msg):
-                progress.update(task4, description=msg)
+            from src.progress import updater
+            update_progress4 = updater(progress, task4)
 
             script_nodes = parser.parse(
                 cleaned_text, full_characters, progress_callback=update_progress4
@@ -351,8 +403,7 @@ def main():
             from src.extractors.script_enricher import ScriptEnricher
             enricher = ScriptEnricher(model_name=model)
 
-            def update_progress_enrich(msg, current, total):
-                progress.update(task4, description=f"[cyan]Phase 3.5: {msg}")
+            update_progress_enrich = updater(progress, task4, "[cyan]Phase 3.5: ")
 
             script_nodes = enricher.enrich_script(
                 script_nodes, progress_callback=update_progress_enrich
@@ -394,7 +445,7 @@ def main():
     # ------------------------------------------------------------------ #
     #  Phase 3.6 — Scene sheet (ambience per scene, one-off sound effects) #
     # ------------------------------------------------------------------ #
-    scenes_file_path = f"data/scenes/{args.story_name}.json"
+    scenes_file_path = f"data/scenes/{unit}.json"
     if os.path.exists(script_file_path) and not args.no_sounds:
         from src.models.schemas import ScriptNode
         with open(script_file_path, "r", encoding="utf-8") as f:
@@ -410,11 +461,10 @@ def main():
             console.print(f"[green]Phase 3.6: Scene sheet up to date ({scenes_file_path})[/green]")
         else:
             from src.extractors.scene_director import build_scene_sheet
-            with console.status("[cyan]Phase 3.6: Building scene sheet...[/cyan]") as status:
-                sheet = build_scene_sheet(
-                    scene_nodes, model,
-                    progress_callback=lambda m: status.update(f"[cyan]Phase 3.6: {m}[/cyan]"),
-                )
+            from src.progress import make_progress, updater
+            with make_progress(console) as bar:
+                t = bar.add_task("[cyan]Phase 3.6: Building scene sheet...", total=None)
+                sheet = build_scene_sheet(scene_nodes, model, progress_callback=updater(bar, t, "[cyan]Phase 3.6: "))
             sheet = {"node_count": len(scene_nodes), **sheet}
             os.makedirs(os.path.dirname(scenes_file_path), exist_ok=True)
             with open(scenes_file_path, "w", encoding="utf-8") as f:
@@ -429,7 +479,15 @@ def main():
     if os.path.exists(scenes_file_path) and not args.no_sounds:
         with open(scenes_file_path, "r", encoding="utf-8") as f:
             sound_sheet = json.load(f)
-        pending = (any(s.get("ambience") and (s.get("ambience_files") is None or not all(s["ambience_files"]))
+        from src.audio.staging import assign_positions
+        from src.models.schemas import ScriptNode as _SN2
+        with open(script_file_path, "r", encoding="utf-8") as f:
+            stage_nodes = [_SN2(**json.loads(line)) for line in f if line.strip()]
+        if assign_positions(sound_sheet, stage_nodes):      # stereo placement per scene; hand-editable in the sheet
+            with open(scenes_file_path, "w", encoding="utf-8") as f:
+                json.dump(sound_sheet, f, indent=2, ensure_ascii=False)
+            console.print("[green]Phase 3.6: stereo positions added to the scene sheet[/green]")
+        pending =(any(s.get("ambience") and (s.get("ambience_files") is None or not all(s["ambience_files"]))
                        for s in sound_sheet["scenes"]) or
                    any(not e.get("file") for e in sound_sheet["effects"]))
         if pending and os.getenv("FREESOUND_API_KEY"):
@@ -443,11 +501,59 @@ def main():
             console.print("[yellow]Phase 3.7: FREESOUND_API_KEY not set; sounds not fetched.[/yellow]")
 
     # ------------------------------------------------------------------ #
+    #  Phase 3.8 — Pronunciation table (approved respellings are applied in Phase 4) #
+    # ------------------------------------------------------------------ #
+    if os.path.exists(script_file_path):
+        from src import pronunciation
+        from src.models.schemas import ScriptNode as _SN, Character as _Ch
+        ptable = pronunciation.load(book)
+        scanned_path = f"data/pronunciations/{book}.scanned.json"      # parts already searched for new terms
+        scanned = json.load(open(scanned_path, encoding="utf-8")) if os.path.exists(scanned_path) else []
+        if not ptable or (multi and unit not in scanned):
+            with open(script_file_path, "r", encoding="utf-8") as f:
+                p_nodes = [_SN(**json.loads(line)) for line in f if line.strip()]
+            with open(profiles_file_path, "r", encoding="utf-8") as f:
+                p_chars = [_Ch(**json.loads(line)) for line in f if line.strip()]
+            try:
+                from src.progress import make_progress, updater
+                with make_progress(console) as bar:
+                    t = bar.add_task("[cyan]Phase 3.8: Finding words that need a pronunciation...", total=None)
+                    ptable = pronunciation.propose(book, p_nodes, p_chars, model,
+                                                   pronunciation.region_hint(book),
+                                                   progress=updater(bar, t, "[cyan]Phase 3.8: "))
+                if multi:
+                    os.makedirs("data/pronunciations", exist_ok=True)
+                    json.dump(sorted(set(scanned) | {unit}), open(scanned_path, "w", encoding="utf-8"))
+                console.print(f"[bold green]Phase 3.8: {len(ptable)} terms -> {pronunciation.path_for(book)}"
+                              f" (review, then run scripts/audition_pronunciation.py)[/bold green]")
+            except Exception as e:
+                console.print(f"[yellow]Phase 3.8: pronunciation scan skipped ({e})[/yellow]")
+        if ptable:
+            console.print(f"[green]Phase 3.8: pronunciations: {pronunciation.status_line(ptable)}[/green]")
+
+    # ------------------------------------------------------------------ #
+    #  Phase 3.9 — Narrators (journals, diaries and letters read by their writers) #
+    # ------------------------------------------------------------------ #
+    narrator_entries = []
+    if os.path.exists(script_file_path) and os.path.exists(profiles_file_path):
+        from src import narrators
+        from src.models.schemas import Character as _Ch2
+        with open(profiles_file_path, "r", encoding="utf-8") as f:
+            n_chars = [_Ch2(**json.loads(line)) for line in f if line.strip()]
+        with open(cleaned_file_path, "r", encoding="utf-8") as f:
+            narrator_entries, n_notes = narrators.refresh(book, f.read(), n_chars)
+        if narrator_entries:
+            console.print(f"[green]Phase 3.9: narrators: {narrators.status_line(narrator_entries)}[/green]")
+            if n_notes:
+                console.print(f"  [dim]read by the default narrator: {len(n_notes)} stretches, e.g. {n_notes[0]}[/dim]")
+            console.print(f"  [dim]to change a narrator, edit {narrators.path_for(book)} and mark it approved[/dim]")
+
+    # ------------------------------------------------------------------ #
     #  Phase 4 — Audio Rendering & Stitching                              #
     # ------------------------------------------------------------------ #
     output_dir = "data/output"
-    wav_deliverable = os.path.join(output_dir, f"{args.story_name}.wav")
-    mp3_deliverable = os.path.join(output_dir, f"{args.story_name}.mp3")
+    wav_deliverable = os.path.join(output_dir, f"{unit}.wav")
+    mp3_deliverable = os.path.join(output_dir, f"{unit}.mp3")
 
     with Progress(
         SpinnerColumn(spinner_name="line"),
@@ -461,7 +567,11 @@ def main():
         # Skip if deliverable exists and is newer than script
         if (not args.force and os.path.exists(wav_deliverable) and os.path.exists(script_file_path) and
                 os.path.getmtime(wav_deliverable) > os.path.getmtime(script_file_path) and
-                not (sound_sheet and os.path.getmtime(scenes_file_path) > os.path.getmtime(wav_deliverable))):
+                not (sound_sheet and os.path.getmtime(scenes_file_path) > os.path.getmtime(wav_deliverable)) and
+                not (os.path.exists(f"data/pronunciations/{book}.json") and
+                     os.path.getmtime(f"data/pronunciations/{book}.json") > os.path.getmtime(wav_deliverable)) and
+                not (os.path.exists(f"data/narrators/{book}.json") and
+                     os.path.getmtime(f"data/narrators/{book}.json") > os.path.getmtime(wav_deliverable))):
             progress.update(task5, completed=100, description="[green]Phase 4: Skipped (audio deliverables up to date)")
         else:
             from src.models.schemas import ScriptNode, Character
@@ -478,25 +588,60 @@ def main():
                 for line in f:
                     full_characters.append(Character(**json.loads(line)))
 
+            if narrator_entries:
+                from src import narrators
+                with open(cleaned_file_path, "r", encoding="utf-8") as f:
+                    whole_book = f.read()
+                with open(part_text_path, "r", encoding="utf-8") as f:
+                    this_part = f.read()
+                moved = narrators.retag(script_nodes, narrator_entries, whole_book, this_part, full_characters)
+                if moved:
+                    who = {c.tag: c.canonical_name for c in full_characters}
+                    console.print("  Narration read by: " + ", ".join(
+                        f"{who.get(t, t)} ({n} passages)" for t, n in sorted(moved.items(), key=lambda kv: -kv[1])))
+
             tts_choice = (args.tts_engine or os.getenv("TTS_ENGINE", "edge-tts")).lower()
 
             # Only characters who actually speak in the script (plus the narrator) get a voice
             speaking_tags = {n.speaker_tag for n in script_nodes}
             all_characters = full_characters
-            full_characters = [c for c in all_characters
-                               if c.tag in speaking_tags or c.is_narrator or c.tag == "NARRATOR"]
+            # (not every "is_narrator" character: a long book has several first-person writers, and only the
+            # narrator actually used in this script needs a voice)
+            full_characters = [c for c in all_characters if c.tag in speaking_tags or c.tag == "NARRATOR"]
+            shared_with = {c.base_voice_profile.same_voice_as for c in full_characters}
+            full_characters += [c for c in all_characters if c.tag in shared_with and c not in full_characters]
             silent = [c.canonical_name for c in all_characters if c not in full_characters]
             if silent:
                 console.print(f"  [dim]No lines in the script, no voice assigned: {', '.join(silent)}[/dim]")
+
+            # Gender, age or accent the text never states: infer them for the people speaking in this part
+            from src.extractors import profile_filler
+            if profile_filler.needs_filling(full_characters):
+                with open(part_text_path, "r", encoding="utf-8") as f:
+                    opening = f.read()[:1800]
+                from src.progress import make_progress, updater
+                with make_progress(console) as bar:
+                    t = bar.add_task("[cyan]Inferring unstated gender, age and accent...", total=None)
+                    filled = profile_filler.fill(full_characters, script_nodes, model, opening, title=book.replace("_", " "),
+                                                 log=lambda m: console.print(f"  [cyan]profile[/cyan] {m}"),
+                                                 progress=updater(bar, t, "[cyan]Inferring unstated details: "))
+                if filled:
+                    with open(profiles_file_path, "w", encoding="utf-8") as f:
+                        for char in all_characters:
+                            f.write(char.model_dump_json() + "\n")
+                    os.utime(script_file_path, None)   # keep the script 'newer' than the profiles file
 
             if tts_choice in ("fish", "fish-audio", "fish_audio") and args.voices == "elevenlabs":
                 from src.audio.voice_designer import VoiceDesigner, design_needed
                 if any(design_needed(c) for c in full_characters):
                     try:
-                        with console.status("[cyan]Designing character voices with ElevenLabs...[/cyan]"):
-                            VoiceDesigner(args.story_name).design_cast(
+                        from src.progress import make_progress, updater
+                        with make_progress(console) as bar:
+                            t = bar.add_task("[cyan]Designing character voices with ElevenLabs...", total=None)
+                            VoiceDesigner(book, reuse_existing=multi).design_cast(
                                 full_characters, log=lambda m: console.print(f"  [cyan]voice[/cyan] {m}"),
-                                story_text=open(cleaned_file_path, encoding="utf-8").read(), model_name=model)
+                                story_text=open(cleaned_file_path, encoding="utf-8").read(), model_name=model,
+                                progress=updater(bar, t, "[cyan]Designing voices: "))
                         with open(profiles_file_path, "w", encoding="utf-8") as f:
                             for char in all_characters:
                                 f.write(char.model_dump_json() + "\n")
@@ -559,7 +704,8 @@ def main():
                 progress.update(task5, completed=pct, description=f"[cyan]{msg}")
 
             wav_path, mp3_path = stitcher.render_and_stitch(
-                story_name=args.story_name,
+                story_name=unit,
+                pronunciation_story=book,
                 script_nodes=script_nodes,
                 characters=full_characters,
                 output_dir=output_dir,
@@ -578,4 +724,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from src.llm import DailyLimitReached
+    try:
+        main()
+    except DailyLimitReached as e:
+        console.print(f"\n[bold red]Stopped:[/bold red] {e}\n"
+                      "Everything finished so far is saved; run the same command again to continue.")
+        raise SystemExit(1)

@@ -414,7 +414,7 @@ class FishAudioTTSDriver(BaseTTSDriver):
                     voice_name = f"seed_{c.tag.lower()}_{hash_slug}"
                     src = "Parler seed" if "parler" in ref_path.replace("\\", "/").lower() else "Common Voice"
                     speaker = os.path.basename(os.path.dirname(ref_path))
-                    desc = f"{src} {speaker} ({vp.gender}, {vp.age_range})"
+                    desc = f"{src} {speaker} ({vp.gender}, {vp.age_estimate or vp.age_range})"
                     cast_settings[c.tag] = VoiceSettings(
                         voice_name=voice_name,
                         description=desc,

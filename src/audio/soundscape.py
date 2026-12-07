@@ -5,7 +5,7 @@ bed under each scene that ducks while someone is speaking.
 Inputs are the loudness-levelled speech clips and the scene sheet (data/scenes/<story>.json) after
 scripts/resolve_sounds.py has filled in the sound files. With no sheet this is plain concatenation.
 
-Knobs (.env): AMBIENCE_DBFS (bed level, default -32), EFFECT_DB (effect level relative to speech, default -6),
+Knobs (.env): AMBIENCE_DBFS (bed level, default -35), EFFECT_DB (effect level relative to speech, default -6),
 DUCK_RATIO (default 4), SOUNDS=0 turns the soundscape off.
 """
 import os
@@ -16,7 +16,9 @@ from typing import Callable, Optional
 import imageio_ffmpeg
 from pydub import AudioSegment
 
-AMBIENCE_DBFS = float(os.getenv("AMBIENCE_DBFS", "-32"))
+from src.audio.staging import pan_by_node
+
+AMBIENCE_DBFS = float(os.getenv("AMBIENCE_DBFS", "-35"))
 EFFECT_DB = float(os.getenv("EFFECT_DB", "-6"))
 DUCK_RATIO = float(os.getenv("DUCK_RATIO", "4"))
 LEAD_MS = 1800            # ambience alone before the first line
@@ -117,8 +119,13 @@ def assemble(
         f and os.path.exists(f) for s in sheet.get("scenes", []) for f in (s.get("ambience_files") or []))
     ref = loaded[0][1] if loaded else None
 
+    # stereo staging: each speaker sits a little left or right of centre in their scene (narrator at 0)
+    pans = pan_by_node(sheet) if sheet and os.getenv("STEREO", "1") != "0" else {}
+    stereo = any(pans.values())
+
     master = AudioSegment.silent(duration=LEAD_MS if has_beds else 0,
-                                 frame_rate=ref.frame_rate if ref else 24000).set_channels(ref.channels if ref else 1)
+                                 frame_rate=ref.frame_rate if ref else 24000).set_channels(
+        2 if stereo else (ref.channels if ref else 1))
     spans: dict[int, tuple[int, int]] = {}
     events: list[tuple[int, AudioSegment]] = []
     trailing = 0
@@ -131,6 +138,9 @@ def assemble(
                 master += AudioSegment.silent(duration=pad)
             events.append((len(master) - (need - 150), seg[:need].apply_gain(EFFECT_DB + 3)))
         start = len(master)
+        if stereo:
+            clip = clip.set_channels(1) if clip.channels > 1 else clip
+            clip = clip.pan(pans.get(node.node_index, {}).get(node.speaker_tag, 0.0))
         master += clip
         end = len(master)
         spans[node.node_index] = (start, end)
