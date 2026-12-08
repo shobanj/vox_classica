@@ -18,6 +18,7 @@ PRIMARY_ATTEMPTS = 3          # tries on the main model before moving to a fallb
 FALLBACK_ATTEMPTS = 2         # tries on each fallback model
 COOLDOWN_S = 120              # a model that failed completely is skipped for this long, so one flaky model does not
                               # cost a full round of retries on every call
+STATS = {"calls": 0}          # model calls made so far, retries included (scripts print it to show what a step cost)
 _down_until: dict[str, float] = {}
 _warned: set[str] = set()
 
@@ -63,6 +64,7 @@ def _call(model: str, attempts: int, fast: bool, args, kwargs, give_up_on_timeou
         kw["extra_body"] = {**kw.get("extra_body", {}), "reasoning": {"enabled": False}}
     for attempt in range(attempts):
         try:
+            STATS["calls"] += 1
             response = _completion(*args, **kw)
             # free models sometimes answer with nothing at all (content None, or only hidden reasoning): transient
             if not response.choices or not (response.choices[0].message.content or "").strip():

@@ -12,9 +12,13 @@ console = Console()
 # scene-setting stays plain and the tagged lines stand out; "all" tags nearly every passage; "off" reads neutrally.
 # (ENRICH_NARRATION=1 is accepted as "all", 0 as "off".)
 _mode = os.getenv("ENRICH_NARRATION", "selective").strip().lower()
-NARRATION_MODE = {"0": "off", "off": "off", "1": "all", "all": "all"}.get(_mode, "selective")
+NARRATION_MODE = {"0": "off", "off": "off", "1": "all", "all": "all", "expressive": "expressive"}.get(_mode, "selective")
 ENRICH_NARRATION = NARRATION_MODE != "off"
 MAX_TAGGED_FRACTION = float(os.getenv("NARRATION_TAG_FRACTION", "0.3"))
+
+#   "expressive": every passage is directed, with a mood at each sentence where the feeling changes (a restrained
+#   palette: the narrator describes feeling, never shouts or sobs). The model only returns moods per sentence and the
+#   code inserts the tags, so the words cannot change.
 
 # Supported Fish Audio & emotional expressiveness tags
 COMMON_EMOTIONS = [
@@ -29,6 +33,11 @@ COMMON_VOICE_TAGS = [
     "[sigh]", "[laugh]", "[laughter]", "[chuckle]", "[gasp]",
     "[pant]", "[pause]", "[groan]", "[sob]", "[yawn]"
 ]
+
+
+def _brackets(tags) -> str:
+    """Directions as adjacent bracket cues, the layering form Fish documents: [tense][hushed], not [tense, hushed]."""
+    return "".join(f"[{t.strip()}]" for t in tags if t.strip())
 
 
 def _words(text: str) -> list[str]:
@@ -54,17 +63,24 @@ class ScriptEnricher:
         nodes: list[ScriptNode],
         batch_size: int = 15,
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
+        performed: Optional[set[int]] = None,
+        only_performed: bool = False,
     ) -> list[ScriptNode]:
         """
         Iterates through script nodes and identifies emotion and acoustic tags for dialogue nodes.
         Preserves original verbatim text while populating `tts_text`, `emotion`, and `voice_tags`.
+
+        `performed` holds node_index values of narration that a character writes or speaks themselves (a letter, a
+        diary entry): it is directed like dialogue, with a mood per sentence, instead of the restrained narrator
+        treatment. only_performed leaves the dialogue nodes alone and directs just those (and the other narration).
         """
-        # Find all dialogue nodes and their surrounding context
-        dialogue_indices = [i for i, n in enumerate(nodes) if n.node_type == "dialogue"]
+        performed = performed or set()
+        # Find all dialogue nodes (and performed narration) and their surrounding context
+        dialogue_indices = [i for i, n in enumerate(nodes) if n.node_type == "dialogue" and not only_performed]
         total_dialogues = len(dialogue_indices)
 
         if total_dialogues == 0:
-            return self._enrich_narration(nodes, progress_callback) if ENRICH_NARRATION else nodes
+            return self._finish(nodes, progress_callback, performed)
 
         # Process in batches
         for start_idx in range(0, total_dialogues, batch_size):
@@ -124,13 +140,105 @@ class ScriptEnricher:
                     node.emotion = "neutral"
                     node.tts_text = node.text
 
-        return self._enrich_narration(nodes, progress_callback) if ENRICH_NARRATION else nodes
+        return self._finish(nodes, progress_callback, performed)
+
+    def _finish(self, nodes: list[ScriptNode], progress_callback, performed: set[int]) -> list[ScriptNode]:
+        """Direct what a character writes (their letters and diary), then the narrator's own narration."""
+        mine = [i for i, n in enumerate(nodes)
+                if n.node_index in performed and n.node_type == "narration" and len(n.text.split()) >= 4]
+        if mine:
+            self._direct_by_sentence(nodes, mine, "character", progress_callback)
+        return self._enrich_narration(nodes, progress_callback, skip=performed) if ENRICH_NARRATION else nodes
+
+    @staticmethod
+    def _sentences(text: str) -> list[str]:
+        """Split into sentences without losing a word; "Mr." and friends do not end one."""
+        parts = re.split(r"(?<=[.!?…])\s+|(?<=[.!?…][\"”’)])\s+", text.strip())
+        out: list[str] = []
+        for p in parts:
+            if out and re.search(r"\b(Mr|Mrs|Ms|Dr|St|Prof|Capt|No)\.$", out[-1]):
+                out[-1] += " " + p
+            else:
+                out.append(p)
+        return [s for s in out if s]
+
+    def _direct_by_sentence(self, nodes: list[ScriptNode], idxs: list[int], palette: str,
+                            progress_callback=None, batch_size: int = 12) -> None:
+        """Give passages a mood per sentence. The model sees numbered sentences and returns only moods for the
+        sentences where the feeling changes; the code inserts the tags, so no word of the text can change.
+
+        palette "narrator": restrained, never shouting or sobbing. "character": a person's own letters or diary,
+        a full emotional range with intensity and small sounds."""
+        if palette == "narrator":
+            rules = (
+                "You direct the NARRATOR of an audio drama: a storyteller who feels the scene but never acts it out. "
+                "Give sentence 1 of a passage a mood unless the passage is plain scene-setting; add a mood to a later "
+                "sentence only where the feeling changes (the tag holds until the next one). Most sentences carry "
+                "no tag. Each mood is 1 to 3 natural words, restrained, e.g. hushed, wry, tense, tender, warm, grave, "
+                "wistful, dread, quietly amused, heavy, relieved, resigned. Never shouting, sobbing or screaming. "
+                "Use the nearby dialogue emotions to follow what is happening.\n")
+        else:
+            rules = (
+                "These passages are a character's OWN letter or diary, so they are performed as that person, "
+                "emotionally committed like a stage actor, not read. Give sentence 1 a mood and add one wherever the "
+                "feeling shifts (a tag holds until the next one). Each mood is up to 3 comma-separated words and may "
+                "use intensity and small sounds, e.g. \"slightly weary, chuckling\", \"longing, dreamy, soft\", "
+                "\"anxious, hushed\", \"overjoyed\", \"sigh, sad\". Plain headings, dates and sign-offs stay untagged. "
+                "Use the nearby dialogue emotions to follow what is happening.\n")
+
+        def near(i: int) -> str:
+            lo, hi = max(0, i - 3), min(len(nodes), i + 3)
+            moods = [f"{nodes[j].speaker_name}: {nodes[j].emotion}" for j in range(lo, hi)
+                     if nodes[j].node_type == "dialogue" and nodes[j].emotion and nodes[j].emotion != "neutral"]
+            return ", ".join(moods[:4]) or "none"
+
+        for start in range(0, len(idxs), batch_size):
+            batch = idxs[start:start + batch_size]
+            if progress_callback:
+                what = "narration" if palette == "narrator" else "letters and diary"
+                progress_callback(f"Directing {what} by sentence ({min(start + batch_size, len(idxs))}/{len(idxs)})...",
+                                  start, len(idxs))
+            sents = {nodes[i].node_index: self._sentences(nodes[i].text) for i in batch}
+            blocks = []
+            for i in batch:
+                numbered = "\n".join(f"  {k}. {s}" for k, s in enumerate(sents[nodes[i].node_index], 1))
+                blocks.append(f"PASSAGE {nodes[i].node_index} (nearby dialogue emotions: {near(i)})\n{numbered}")
+            prompt = (rules + 'Reply with a JSON array only: [{"passage": <number>, "moods": {"1": "hushed", "4": '
+                      '"tense"}}]. Sentence numbers are keys; leave a passage out entirely if it stays plain.\n\n'
+                      + "\n\n".join(blocks))
+            try:
+                resp = completion(model=self.model_name, messages=[{"role": "user", "content": prompt}], temperature=0.0)
+                raw = resp.choices[0].message.content.strip()
+                raw = re.sub(r"^```[a-z]*\s*", "", raw)
+                raw = re.sub(r"\s*```$", "", raw)
+                answers = {int(a["passage"]): a.get("moods", {}) for a in json.loads(raw) if isinstance(a, dict)}
+            except Exception as e:
+                print(f"  [enricher] {palette} direction skipped for a batch: {type(e).__name__}: {str(e)[:150]}")
+                continue
+            for i in batch:
+                node, parts = nodes[i], sents[nodes[i].node_index]
+                moods = answers.get(node.node_index) or {}
+                first = None
+                out = []
+                for k, s in enumerate(parts, 1):
+                    mood = str(moods.get(str(k), "")).lower().strip()
+                    if palette == "narrator" and re.search(r"shout|scream|sob|wail|yell|manic|hysteric|vehement|frantic", mood):
+                        mood = ""                       # the narrator describes feeling; it does not act it out loudly
+                    if mood and mood != "neutral" and re.fullmatch(r"[a-z][a-z ,'-]{2,40}", mood):
+                        tags = [t.strip() for t in mood.split(",") if t.strip()][:3]
+                        out.append(_brackets(tags) + " " + s)
+                        first = first or tags[0]
+                    else:
+                        out.append(s)
+                if first:
+                    node.tts_text, node.emotion = " ".join(out), first
 
     def _enrich_narration(
         self,
         nodes: list[ScriptNode],
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         batch_size: int = 16,
+        skip: Optional[set[int]] = None,
     ) -> list[ScriptNode]:
         """Direct the narrator: give a short mood tag to the narration passages that carry feeling.
 
@@ -141,11 +249,16 @@ class ScriptEnricher:
             return len(t.split()) < 10 and not re.search(r"[.!?\"']$", t.strip()) and bool(re.search(r"\bby\b", t, re.I))
 
         selective = NARRATION_MODE == "selective"
+        skip = skip or set()                                # narration a character performs is directed as dialogue
         for n in nodes:                                     # idempotent: drop tags from an earlier pass
-            if n.node_type == "narration" and n.tts_text and n.tts_text != n.text:
+            if n.node_type == "narration" and n.node_index not in skip and n.tts_text and n.tts_text != n.text:
                 n.tts_text, n.emotion = n.text, "neutral"
         idxs = [i for i, n in enumerate(nodes)
-                if n.node_type == "narration" and len(n.text.split()) >= 4 and not _is_title(n.text)]
+                if n.node_type == "narration" and n.node_index not in skip
+                and len(n.text.split()) >= 4 and not _is_title(n.text)]
+        if NARRATION_MODE == "expressive":
+            self._direct_by_sentence(nodes, idxs, "narrator", progress_callback)
+            return nodes
 
         def near(i: int) -> str:
             lo, hi = max(0, i - 3), min(len(nodes), i + 3)
@@ -210,7 +323,7 @@ class ScriptEnricher:
                 node = by_index.get(ni)
                 if node is not None:
                     node.emotion = mood
-                    node.tts_text = f"[{mood}] {node.text}"
+                    node.tts_text = f"{_brackets(mood.split(','))} {node.text}"
         return nodes
 
     def _call_enricher_llm(self, items: list[dict]) -> list[dict]:

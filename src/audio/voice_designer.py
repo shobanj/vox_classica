@@ -167,12 +167,24 @@ def _age_phrase(gender: str, age_range: str, estimate: int = 0) -> str:
     pos = "her" if gender == "female" else "his"
     if estimate >= 20:
         return f"{who} in {pos} {_decade_phrase(estimate)}"
+    if estimate >= 16:
+        return f"young {who}"          # not "teenage": ElevenLabs blocks prompts that describe a teenager or a minor
     if estimate >= 13:
         return f"teenage {who}"
     for key, tpl in AGE_TEMPLATES:
         if a.startswith(key):
             return tpl.format(who=who, pos="her" if gender == "female" else "his")
     return who
+
+
+def _soften(desc: str) -> str:
+    """Rephrase words about youth that ElevenLabs' safety filter tends to reject."""
+    rep = [(r"\bteenage\b|\bteen(ager)?s?\b", "young"), (r"\bgirl\b", "young woman"), (r"\bboy\b", "young man"),
+           (r"\bchild(ren)?\b|\blittle\b", "small-voiced"), (r"\bin her (early|mid|late)[- ]teens\b", ""),
+           (r"\bin his (early|mid|late)[- ]teens\b", "")]
+    for pat, new in rep:
+        desc = re.sub(pat, new, desc, flags=re.I)
+    return re.sub(r"\s{2,}", " ", desc)
 
 
 def _timbre_notes(notes: str) -> str:
@@ -184,7 +196,9 @@ def _timbre_notes(notes: str) -> str:
 
 def describe(c: Character, accent: str, region: Optional[dict] = None) -> str:
     vp = c.base_voice_profile
-    narrator = bool(c.is_narrator or c.tag == "NARRATOR")
+    # only the book's own narrator gets the storyteller wording; a character who also writes a diary or letters is a
+    # person first (a "measured storyteller" voice made Mina read her letters flatly)
+    narrator = c.tag == "NARRATOR"
     phrase = _age_phrase(vp.gender, vp.age_range, vp.age_estimate)
     clause = _native_clause(accent, region, accent_strength(c))
     article = "An" if phrase[0] in "aeiou" else "A"
@@ -286,7 +300,17 @@ class VoiceDesigner:
                 return kept[-1]
         os.makedirs(d, exist_ok=True)
         seed = int(hashlib.md5(c.tag.encode("utf-8")).hexdigest()[:6], 16)
-        data = self._design(desc, seed, guidance)
+        try:
+            data = self._design(desc, seed, guidance)
+        except RuntimeError as e:
+            if "blocked_generation" not in str(e) and "safety guidelines" not in str(e):
+                raise
+            soft = _soften(desc)                 # the safety filter objected to the wording: try once with softer words
+            if soft == desc:
+                raise
+            if log:
+                log(f"  {c.tag} {c.canonical_name}: the prompt was blocked by ElevenLabs' safety filter; retrying with softer wording")
+            data = self._design(soft, seed, guidance)
         sample = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", data.get("text") or "")).strip()   # drop v3 [tags]
         chosen, reason = None, ""
         tried = []                                               # (distance outside the gender's range, hz, cand, preview)

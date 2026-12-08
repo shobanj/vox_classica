@@ -228,10 +228,21 @@ def retag(nodes: list, entries: list[dict], book_text: str, part_text: str, char
                 j += 1
             if j == 0:
                 current = "NARRATOR"
-        if n.node_type == "narration" and n.speaker_tag == "NARRATOR" and current != "NARRATOR":
+        is_heading = _heading(n.text.strip().split("\n", 1)[0]) is not None     # "Letter, X to Y": announced, not performed
+        if n.node_type == "narration" and n.speaker_tag == "NARRATOR" and current != "NARRATOR" and not is_heading:
             n.speaker_tag, n.speaker_name = current, names.get(current, current)
             by_tag[current] = by_tag.get(current, 0) + 1
     return by_tag
+
+
+def performed_indices(nodes: list, entries: list[dict], book_text: str, part_text: str, characters: list) -> set[int]:
+    """node_index of narration that someone other than the book's narrator reads: a letter, a diary entry.
+    The script itself is not changed (the nodes are copied before they are retagged)."""
+    if not entries:                    # a book with no journal or letter headings: nothing is performed
+        return set()
+    copies = [n.model_copy() for n in nodes]
+    retag(copies, entries, book_text, part_text, characters)
+    return {n.node_index for n in copies if n.node_type == "narration" and n.speaker_tag != "NARRATOR"}
 
 
 def status_line(entries: list[dict], notes: list[str] | None = None) -> str:

@@ -405,8 +405,23 @@ def main():
 
             update_progress_enrich = updater(progress, task4, "[cyan]Phase 3.5: ")
 
+            # Narration read by a character (their letters and diary) is performed like dialogue, not told
+            performed = set()
+            try:
+                from src import narrators
+                with open(cleaned_file_path, "r", encoding="utf-8") as f:
+                    whole_book = f.read()
+                book_entries, _ = narrators.refresh(book, whole_book, full_characters)
+                performed = narrators.performed_indices(script_nodes, book_entries, whole_book, cleaned_text,
+                                                        full_characters)
+                if performed:
+                    console.print(f"  [dim]{len(performed)} passages are written by a character; "
+                                  f"they will be directed like dialogue[/dim]")
+            except Exception as e:
+                console.print(f"[yellow]Narrator lookup skipped for direction ({type(e).__name__}: {e})[/yellow]")
+
             script_nodes = enricher.enrich_script(
-                script_nodes, progress_callback=update_progress_enrich
+                script_nodes, progress_callback=update_progress_enrich, performed=performed
             )
 
             with open(script_file_path, "w", encoding="utf-8") as f:

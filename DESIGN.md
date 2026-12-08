@@ -131,7 +131,12 @@ overwritten. Text with no recognised headings produces no file. The script is un
 retagged in memory from their position in the book (parts are located inside the book text), so the writer's own voice
 reads their entries and the speech cache is keyed by tag. A diary continues until the next heading, so a document pasted
 into one without a heading of its own is read by the diary's writer. Writers who never speak in dialogue still need a
-voice designed.
+voice designed. The heading line itself ("Letter, X to Y") stays with the default narrator as an announcement.
+
+Narration read by a character other than the default narrator is *performed*: Phase 3.5 directs it with the dialogue
+prompt (a mood with intensity per sentence, pauses, sounds) instead of the restrained one-tag-per-passage narrator
+treatment. `scripts/tag_narration.py <book>_part_NN` does the same for a script that already exists. The voice design
+prompt uses the storyteller wording only for the book's own `NARRATOR`, not for characters who also write.
 
 ### Phase 3.8 - Pronunciation (`src/pronunciation.py`)
 The LLM scans the script in chunks for words an English engine would mispronounce; character names are always
