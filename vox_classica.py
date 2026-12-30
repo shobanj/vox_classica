@@ -1,3 +1,4 @@
+import sys
 import os
 import json
 import time
@@ -20,8 +21,28 @@ def read_text_file(path: str) -> str:
 
 
 def main():
+    # A project file (.yaml) can stand in for the story name and carry every option; see src/config.py.
+    # Its settings go into the environment before .env is read, so they win over .env; flags win over both.
+    import sys
+    project = None
+    yaml_path = next((a for a in sys.argv[1:] if a.lower().endswith((".yaml", ".yml"))), None)
+    if yaml_path:
+        from src import config as _config
+        try:
+            project = _config.load(yaml_path)
+            _config.stage_story(project)
+        except _config.ConfigError as e:
+            print(f"Project file error: {e}")
+            return
+        os.environ.update(project.env)
+    load_dotenv()
+
     parser = argparse.ArgumentParser(description="Automated Multi-Speaker Audio Drama Engine")
-    parser.add_argument("story_name", type=str, help="Name of the story to process (e.g., 'the_gift_of_the_magi')")
+    parser.add_argument("story_name", type=str, help="Name of the story to process (e.g., 'the_gift_of_the_magi'), "
+                                                      "or a project .yaml file that names the story and its options")
+    parser.add_argument("--title", default=None, help="title used when cleaning the text and in the MP3 tags (default: made from the name)")
+    parser.add_argument("--author", default=None, help="author for the MP3 tags (default: from the text's first line)")
+    parser.add_argument("--cover", default=None, help="cover image (jpg/png) embedded in the MP3")
     parser.add_argument("--tts", dest="tts_engine", default=None, help="TTS engine: 'edge-tts', 'fish-audio' or 'elevenlabs'")
     parser.add_argument("--voices", choices=["commonvoice", "parler", "elevenlabs"], default="commonvoice",
                         help="Reference voice source for Fish cloning (commonvoice falls back to parler if library missing)")
@@ -30,11 +51,18 @@ def main():
     parser.add_argument("--force", action="store_true", help="Force re-generation of all phases and ignore cache")
     parser.add_argument("--max-minutes", type=float, default=float(os.getenv("MAX_MINUTES", "20")),
                         help="longest part, in minutes of audio; a longer text must be rendered part by part (0 = no limit)")
-    parser.add_argument("--part", type=int, default=0, help="render this numbered part of a long text (see --plan)")
+    parser.add_argument("--part", default="0", help="part to render: a number, a range like 11-15, or 'all' (see --plan)")
+    parser.add_argument("--design-voices", action="store_true",
+                        help="design ElevenLabs voices for the whole cast now (no rendering); with --plan, only list who and the cost")
+    parser.add_argument("--min-mentions", type=int, default=5,
+                        help="with --design-voices: skip characters named fewer times than this (the narrator always gets one)")
     parser.add_argument("--plan", action="store_true", help="show how a long text splits into parts, then stop")
+    if project:
+        parser.set_defaults(**project.args)
     args = parser.parse_args()
+    if project:
+        args.story_name = project.story_name
 
-    load_dotenv()
     model = os.getenv("MODEL", "default-model")
     
     console = Console()
@@ -72,7 +100,7 @@ def main():
             from src.scrubbers.text_scrubber import TextScrubber
             scrubber = TextScrubber(model_name=model)
             
-            story_title = args.story_name.replace('_', ' ').title()
+            story_title = args.title or args.story_name.replace('_', ' ').title()
             progress.update(task, advance=10, description=f"[cyan]Detecting boundaries and cleaning...")
             
             def update_progress(msg):
@@ -100,18 +128,43 @@ def main():
         console.print(f"\n[bold]{book} is long: about {sum(p['minutes'] for p in part_plan):.0f} minutes, "
                       f"{len(part_plan)} parts of up to {args.max_minutes:g} minutes[/bold]")
         console.print(_parts.summary(part_plan))
-        if args.plan or not args.part:
-            console.print(f"\n[yellow]Render one part at a time: uv run vox_classica.py {book} --part N[/yellow]\n"
+        from src.config import ConfigError, parse_parts
+        try:
+            wanted = parse_parts(args.part, len(part_plan))
+        except ConfigError as e:
+            console.print(f"[red]{e}[/red]")
+            return
+        if len(wanted) > 1 and not args.plan:
+            import subprocess
+            base, skip = [], False
+            for a in sys.argv[1:]:                  # the same command, minus --part
+                if skip:
+                    skip = False
+                elif a == "--part":
+                    skip = True
+                elif not a.startswith("--part="):
+                    base.append(a)
+            for i, n in enumerate(wanted, 1):
+                console.print(f"\n[bold magenta]=== Part {n} of {len(part_plan)} ({i}/{len(wanted)} requested) ===[/bold magenta]")
+                rc = subprocess.call([sys.executable, os.path.abspath(__file__), *base, "--part", str(n)])
+                if rc != 0:
+                    console.print(f"[red]Part {n} stopped (exit {rc}); later parts were not started. "
+                                  f"Run the same command again to continue; finished parts are skipped.[/red]")
+                    raise SystemExit(rc)
+            return
+        args.part = wanted[0] if wanted else 0
+        if (args.plan or not args.part) and not args.design_voices:
+            console.print(f"\n[yellow]Render parts with --part N, --part 11-15 or --part all "
+                          f"(or part: in the project file)[/yellow]\n"
                           f"[dim](the cast is found once for the whole book and shared by every part; "
                           f"--max-minutes 0 renders it as one piece)[/dim]")
             return
-        if not 1 <= args.part <= len(part_plan):
-            console.print(f"[red]--part must be between 1 and {len(part_plan)}[/red]")
-            return
-    elif args.part > 1:
+    elif str(args.part).strip().lower() not in ("0", "1", "all", "1-1"):
         console.print(f"[red]{book} is a single part; --part {args.part} does not exist[/red]")
         return
-    if args.plan:
+    else:
+        args.part = 0 if str(args.part).strip() == "0" else 1
+    if args.plan and not args.design_voices:
         console.print(f"{book}: about {part_plan[0]['minutes']:.0f} minutes, one part")
         return
 
@@ -340,6 +393,16 @@ def main():
                     seed_label,
                 )
     console.print(table)
+
+    if args.design_voices:
+        if not (is_fish_audio and args.voices == "elevenlabs"):
+            console.print("[red]--design-voices needs --tts fish-audio and --voices elevenlabs "
+                          "(engine: fish-audio, voices: elevenlabs in the project file)[/red]")
+            return
+        from src import design_all
+        design_all.run(book, profiles_file_path, open(cleaned_file_path, encoding="utf-8").read(), model, console,
+                       min_mentions=args.min_mentions, preview=args.plan)
+        return
 
     # From here on, everything is per part (script, scenes, sounds, speech, mix); the cast, voices and
     # pronunciations stay those of the whole book.
@@ -585,6 +648,7 @@ def main():
                 not (sound_sheet and os.path.getmtime(scenes_file_path) > os.path.getmtime(wav_deliverable)) and
                 not (os.path.exists(f"data/pronunciations/{book}.json") and
                      os.path.getmtime(f"data/pronunciations/{book}.json") > os.path.getmtime(wav_deliverable)) and
+                not (project and os.path.getmtime(project.path) > os.path.getmtime(wav_deliverable)) and
                 not (os.path.exists(f"data/narrators/{book}.json") and
                      os.path.getmtime(f"data/narrators/{book}.json") > os.path.getmtime(wav_deliverable))):
             progress.update(task5, completed=100, description="[green]Phase 4: Skipped (audio deliverables up to date)")
@@ -703,6 +767,18 @@ def main():
 
             stitcher = AudioStitcher(tts_driver=driver)
 
+            # MP3 tags: one album per book, one track per part
+            first_line = next((l for l in book_text.splitlines() if l.strip()), "")
+            found_title, found_author = _parts.title_and_author(first_line)
+            book_title = args.title or found_title or book.replace("_", " ").title()
+            tag_metadata = {
+                "title": f"{book_title}, Part {args.part}" if multi else book_title,
+                "album": book_title, "author": args.author or found_author,
+                "part": args.part if multi else 0, "parts": len(part_plan) if multi else 0,
+                "cover": args.cover or "",
+                "comment": "Full-cast audio drama made with Vox Classica; voices are AI-generated.",
+            }
+
             # Display allocated cast voices in the terminal
             if hasattr(driver, "assign_cast_voices"):
                 cast_map = driver.assign_cast_voices(full_characters)
@@ -727,6 +803,7 @@ def main():
                 progress_callback=update_progress5,
                 force=args.force,
                 sheet=sound_sheet,
+                metadata=tag_metadata,
             )
 
             progress.update(task5, completed=100, description="[green]Phase 4 Complete! Audio rendered successfully.")

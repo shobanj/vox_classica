@@ -16,6 +16,7 @@ pydub.AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 from src.models.schemas import ScriptNode, Character
 from src.audio.tts_driver import BaseTTSDriver, VoiceSettings
 from src.audio.pacing import line_speed
+from src.extractors.script_enricher import polish
 from src import pronunciation
 from src.extractors.script_enricher import ENRICH_NARRATION
 
@@ -119,6 +120,7 @@ class AudioStitcher:
         force: bool = False,
         sheet: Optional[dict] = None,
         pronunciation_story: Optional[str] = None,       # the book's table when story_name is one part of it
+        metadata: Optional[dict] = None,                  # title, album, author, part, parts, cover, comment (MP3 tags)
     ) -> tuple[str, str]:
         """
         Synthesizes all nodes (with per-node caching) and stitches them with
@@ -159,7 +161,14 @@ class AudioStitcher:
                 speed_slug = f"_s{int(round(line_spd * 100))}"
             else:
                 speed_slug = ""
+            text_for_tts = polish(text_for_tts)                           # at most two cues in a row; laughs/scoffs mid-line
             text_for_tts = pronunciation.apply(text_for_tts, respell)     # approved respellings only
+            sampling = getattr(self.tts_driver, "_sampling", lambda: {})()
+            model_slug = getattr(self.tts_driver, "model", "") or ""
+            if model_slug and hasattr(self.tts_driver, "_sampling"):      # another model is another voice: never reuse its clips
+                speed_slug += "_m" + hashlib.md5(model_slug.encode()).hexdigest()[:4]
+            if sampling:                                                  # a different temperature is a different take
+                speed_slug += "_t" + "".join(f"{int(round(v * 100))}" for v in sampling.values())
             text_slug = hashlib.md5(text_for_tts.encode("utf-8")).hexdigest()[:6]
             node_wav_path = os.path.join(
                 cache_dir, f"node_{node.node_index:04d}_{voice_slug}{speed_slug}_{text_slug}.wav")
@@ -197,26 +206,49 @@ class AudioStitcher:
             return self.intra_paragraph_pause_ms
 
         from src.audio.soundscape import assemble
-        master_audio = assemble(loaded, pause_after, sheet, log=lambda m: console.print(f"[dim]{m}[/dim]"))
+        from src.audio import mastering
+        spans: dict[int, tuple[int, int]] = {}
+        master_audio = assemble(loaded, pause_after, sheet, log=lambda m: console.print(f"[dim]{m}[/dim]"),
+                                spans_out=spans)
+        total_ms = len(master_audio)
 
-        # Leave 1 dB of headroom so the final mix never clips
-        if len(master_audio) and master_audio.max_dBFS > -1.0:
-            master_audio = master_audio.apply_gain(-1.0 - master_audio.max_dBFS)
+        def headroom(audio):                                  # fallback: just keep 1 dB so the mix never clips
+            if len(audio) and audio.max_dBFS > -1.0:
+                audio = audio.apply_gain(-1.0 - audio.max_dBFS)
+            return audio
 
-        # 4. Export WAV deliverable
+        # 4. Export the WAV deliverable, loudness-mastered so every part plays at the same level
         wav_path = os.path.join(output_dir, f"{story_name}.wav")
-        master_audio.export(wav_path, format="wav")
+        mastered = False
+        if mastering.MASTER and total_ms:
+            raw = wav_path + ".premaster.wav"
+            try:
+                master_audio.export(raw, format="wav")
+                stats = mastering.master(self.ffmpeg_exe, raw, wav_path, master_audio.frame_rate)
+                mastered = True
+                console.print(f"  [dim]mastered: {stats['before']:.1f} -> {stats['after']:.1f} LUFS, "
+                              f"true peak {stats['true_peak']:.1f} dBTP[/dim]")
+            except Exception as e:
+                console.print(f"[yellow]Warning: mastering failed ({str(e)[:120]}); using plain headroom[/yellow]")
+            finally:
+                if os.path.exists(raw):
+                    os.remove(raw)
+        if not mastered:
+            headroom(master_audio).export(wav_path, format="wav")
 
-        # 5. Export MP3 deliverable via ffmpeg
+        # 5. Export the MP3 deliverable with tags, chapter markers (one per scene) and cover art
         mp3_path = os.path.join(output_dir, f"{story_name}.mp3")
+        meta = metadata or {}
         try:
-            subprocess.run(
-                [self.ffmpeg_exe, "-y", "-i", wav_path, "-b:a", "192k", mp3_path],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            chapters = mastering.chapters_for(script_nodes, spans, total_ms, sheet)
+            tags = mastering.tags_for(meta.get("title") or story_name, meta.get("album") or story_name,
+                                      meta.get("author", ""), meta.get("part", 0), meta.get("parts", 0),
+                                      meta.get("comment", ""))
+            mastering.encode_mp3(self.ffmpeg_exe, wav_path, mp3_path, tags, chapters, meta.get("cover", ""),
+                                 bitrate=os.getenv("MP3_BITRATE", "192k"))
+            console.print(f"  [dim]MP3: {len(chapters)} chapter marker(s)"
+                          f"{', cover art' if meta.get('cover') and os.path.exists(meta['cover']) else ''}[/dim]")
         except Exception as e:
-            console.print(f"[yellow]Warning: Could not encode MP3 deliverable: {e}[/yellow]")
+            console.print(f"[yellow]Warning: Could not encode MP3 deliverable: {str(e)[:200]}[/yellow]")
 
         return wav_path, mp3_path

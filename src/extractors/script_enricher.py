@@ -35,6 +35,46 @@ COMMON_VOICE_TAGS = [
 ]
 
 
+MAX_STACK = 2          # most mood cues in a row; more only blur each other
+
+# Sounds that read as natural after the first clause or at the end of a sentence, not as its first word.
+_MOVABLE = {"laugh", "laughing", "laughter", "chuckle", "chuckling", "scoff", "scoffing", "giggle", "giggling",
+            "snort", "snorting", "smirk", "smirking", "snicker", "snickering"}
+
+
+def polish(text: str) -> str:
+    """Final pass on directed text: cap runs of mood cues at MAX_STACK, and move a leading laugh/scoff to where a
+    person would make it (after the first clause, else at the end of the sentence). The words never change."""
+    if not text or "[" not in text:
+        return text
+    cue = re.compile(r"\[[^\]]*\]")
+    name = lambda c: c.strip("[] ").lower()
+    keep_as_is = _MOVABLE | {"pause", "long pause", "emphasis"}
+
+    def cap(m):
+        cues = cue.findall(m.group(0))
+        moods = [c for c in cues if name(c) not in keep_as_is][:MAX_STACK]
+        others = [c for c in cues if name(c) in keep_as_is]
+        return "".join(moods + others) + " "
+    text = re.compile(r"(?:\[[^\]]*\]\s*){3,}").sub(cap, text)
+
+    out = []
+    for s in ScriptEnricher._sentences(text):
+        lead = re.match(r"^(?:\[[^\]]*\]\s*)*", s).group(0)
+        body = s[len(lead):]
+        sound = next((c for c in cue.findall(lead) if name(c) in _MOVABLE), None)
+        if sound and len(body.split()) >= 6:
+            lead = lead.replace(sound, "", 1)
+            cut = re.search(r"[,;:\u2014\u2013]\s|\.\.\.\s", body)
+            if cut and cut.end() < len(body) - 1:
+                body = body[:cut.end()].rstrip() + " " + sound + " " + body[cut.end():]
+            else:
+                body = body.rstrip() + " " + sound
+            s = lead.strip() + " " + body
+        out.append(s.strip())
+    return " ".join(out)
+
+
 def _brackets(tags) -> str:
     """Directions as adjacent bracket cues, the layering form Fish documents: [tense][hushed], not [tense, hushed]."""
     return "".join(f"[{t.strip()}]" for t in tags if t.strip())
@@ -47,6 +87,27 @@ def _words(text: str) -> list[str]:
 
 def _words_unchanged(original: str, directed: str) -> bool:
     return _words(original) == _words(directed)
+
+
+def lacks_directions(tts_text: str) -> bool:
+    """True when the text carries no mood cue (only plain sound cues like [pause] or [sigh], or none at all)."""
+    return not [b for b in re.findall(r"\[[^\]]*\]", tts_text or "") if b not in COMMON_VOICE_TAGS]
+
+
+def apply_voice_tags(text: str, voice_tags) -> str:
+    """Put the model's per-sentence directions into the original text, so the words can never change.
+    One direction per sentence when the counts match; otherwise they are spread evenly over the sentences."""
+    tags = [str(v).strip() for v in (voice_tags or []) if str(v).strip()]
+    tags = [v if v.startswith("[") else _brackets(v.split(",")) for v in tags]
+    sents = ScriptEnricher._sentences(text)
+    if not tags or not sents:
+        return text
+    out, last = [], -1
+    for i, s in enumerate(sents):
+        j = min(len(tags) - 1, i * len(tags) // len(sents))
+        out.append((tags[j] + " " + s) if j != last else s)
+        last = j
+    return " ".join(out)
 
 
 class ScriptEnricher:
@@ -132,9 +193,11 @@ class ScriptEnricher:
                     tts_text = data.get("tts_text")
                     if tts_text and tts_text.strip() and _words_unchanged(node.text, tts_text):
                         node.tts_text = tts_text.strip()
+                        if node.voice_tags and lacks_directions(node.tts_text):     # listed but never inserted
+                            node.tts_text = apply_voice_tags(node.tts_text, node.voice_tags)
                     else:
-                        # the model altered the words (or returned nothing): keep the words, drop its markup
-                        node.tts_text = node.text
+                        # the model altered the words (or returned nothing): keep its directions, not its rewrite
+                        node.tts_text = apply_voice_tags(node.text, node.voice_tags)
                 else:
                     # Fallback to verbatim
                     node.emotion = "neutral"
@@ -161,6 +224,19 @@ class ScriptEnricher:
             else:
                 out.append(p)
         return [s for s in out if s]
+
+    @staticmethod
+    def _clauses(sentence: str) -> list[str]:
+        """Split a sentence where a speaker would shift feeling: after a comma, semicolon, colon, dash or ellipsis.
+        Fragments under three words stay with their neighbour. No word is lost."""
+        parts = re.split(r"(?<=[,;:—–])\s+|(?<=\.\.\.)\s+", sentence.strip())
+        out: list[str] = []
+        for p in parts:
+            if out and (len(p.split()) < 3 or len(out[-1].split()) < 3):
+                out[-1] += " " + p
+            else:
+                out.append(p)
+        return [c for c in out if c]
 
     def _direct_by_sentence(self, nodes: list[ScriptNode], idxs: list[int], palette: str,
                             progress_callback=None, batch_size: int = 12) -> None:
@@ -201,10 +277,19 @@ class ScriptEnricher:
             sents = {nodes[i].node_index: self._sentences(nodes[i].text) for i in batch}
             blocks = []
             for i in batch:
-                numbered = "\n".join(f"  {k}. {s}" for k, s in enumerate(sents[nodes[i].node_index], 1))
+                lines = []
+                for k, s in enumerate(sents[nodes[i].node_index], 1):
+                    cl = self._clauses(s)
+                    lines.append(f"  {k}. " + (s if len(cl) < 2 else
+                                                 " ".join(f"({chr(96 + c)}) {x}" for c, x in enumerate(cl, 1))))
+                numbered = "\n".join(lines)
                 blocks.append(f"PASSAGE {nodes[i].node_index} (nearby dialogue emotions: {near(i)})\n{numbered}")
-            prompt = (rules + 'Reply with a JSON array only: [{"passage": <number>, "moods": {"1": "hushed", "4": '
-                      '"tense"}}]. Sentence numbers are keys; leave a passage out entirely if it stays plain.\n\n'
+            prompt = (rules + "Place each mood where the feeling actually begins. A sentence split into lettered clauses "
+                      "(a), (b)... may change feeling at a clause: key \"3\" tags the start of sentence 3, key \"3b\" "
+                      "tags clause (b) of sentence 3 (\"I had hoped to see you, (b) but you are gone\": the regret "
+                      "belongs at (b)). Do not tag the start of a sentence when the feeling only arrives later in it. "
+                      'Reply with a JSON array only: [{"passage": <number>, "moods": {"1": "hushed", "4b": '
+                      '"tense"}}]. Leave a passage out entirely if it stays plain.\n\n'
                       + "\n\n".join(blocks))
             try:
                 resp = completion(model=self.model_name, messages=[{"role": "user", "content": prompt}], temperature=0.0)
@@ -220,16 +305,21 @@ class ScriptEnricher:
                 moods = answers.get(node.node_index) or {}
                 first = None
                 out = []
-                for k, s in enumerate(parts, 1):
-                    mood = str(moods.get(str(k), "")).lower().strip()
+                def cue(key: str) -> str:
+                    nonlocal first
+                    mood = str(moods.get(key, "")).lower().strip()
                     if palette == "narrator" and re.search(r"shout|scream|sob|wail|yell|manic|hysteric|vehement|frantic", mood):
-                        mood = ""                       # the narrator describes feeling; it does not act it out loudly
+                        return ""                       # the narrator describes feeling; it does not act it out loudly
                     if mood and mood != "neutral" and re.fullmatch(r"[a-z][a-z ,'-]{2,40}", mood):
-                        tags = [t.strip() for t in mood.split(",") if t.strip()][:3]
-                        out.append(_brackets(tags) + " " + s)
+                        tags = [t.strip() for t in mood.split(",") if t.strip()][:MAX_STACK]
                         first = first or tags[0]
-                    else:
-                        out.append(s)
+                        return _brackets(tags) + " "
+                    return ""
+
+                for k, s in enumerate(parts, 1):
+                    cl = self._clauses(s)
+                    pieces = [cue(str(k)) + cl[0]] + [cue(f"{k}{chr(96 + c)}") + x for c, x in enumerate(cl[1:], 2)]
+                    out.append(" ".join(pieces))
                 if first:
                     node.tts_text, node.emotion = " ".join(out), first
 
@@ -349,13 +439,19 @@ class ScriptEnricher:
             "[annoyed], [angry], [furious], [extremely angry]; [excited], [overjoyed]; [anxious], [terrified]. "
             "Choose the strongest intensity the scene honestly supports; do not default to mild.\n"
             "- Pair a physical sound with the emotion so it is grounded: '[sigh][sad]', '[sobbing][heartbroken]', "
-            "'[gasp][shocked]', '[exhale][relieved]', '[chuckling][amused]', '[scoffing][sarcastic]'.\n"
+            "'[gasp][shocked]', '[exhale][relieved]'. Put LAUGHS and SCOFFS where a person would make them: after "
+            "the first clause or at the end of the sentence, e.g. 'Well, [chuckling] I never expected that' or "
+            "'You cannot be serious. [scoffing]', not as the first thing in the sentence.\n"
             "- Delivery tags are allowed too: [whispering voice], [trembling voice], [soft voice], [low voice], "
             "[loud voice], [shouting], [speaking slowly], [in a hurry tone], [hesitant].\n"
             "- Put [pause] or [long pause] BEFORE an emotional shift or a big line, and [emphasis] right before a key word.\n"
             "- In the spoken text you may use ellipses for trailing off or hesitation, em dashes for breaking off, "
             "and CAPITALISE one or two key words for stress. Never add, remove, or change any WORD.\n"
-            "- Use ONE main emotion per sentence (at most 3 tags in a row). When a line shifts emotion, put the new "
+            "- PLACE each tag immediately before the word or clause where that feeling begins, as an actor would shift "
+            "there, not automatically at the start of the sentence: 'I waited all night, [bitter] and you never "
+            "came.' / 'Oh, [relieved] thank God you are safe.' Tag the start of a sentence only when the feeling "
+            "starts there.\n"
+            "- Use ONE main emotion per sentence (at most 2 tags in a row). When a line shifts emotion, put the new "
             "tag where the shift happens.\n"
             "- Truly plain, neutral lines stay untagged. Everything with feeling gets directed.\n\n"
             "RULES:\n"

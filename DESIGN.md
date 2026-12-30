@@ -120,6 +120,24 @@ Each phrase becomes a local wav file:
 4. The chosen file is converted to 24 kHz mono and loudness-normalised. Results, including misses, are cached in
    `data/sounds/index.json`, and author and licence of each sound in `data/sounds/credits.json`.
 
+### Project file and scene changes
+`src/config.py` reads a YAML project file (`story`, `title`, `engine`, `voices`, `narration`, `scene_transition`,
+`max_minutes`, `part`, `sounds`, plus an `env:` map for any `.env` setting) and turns it into argparse defaults and
+environment variables before `.env` is loaded; precedence is flags > file > `.env` > defaults. A story given as a path
+is copied to `data/raw/<name>.txt`. Unknown keys and bad values stop the run before any work. In Phase 4,
+`soundscape.assemble` lengthens the pause after the last line of each scene (taken from the scene sheet's `end`) to
+`SCENE_PAUSE_MS`, widens the ambience overlap to span it, and for `SCENE_TRANSITION=chime` overlays a synthesized soft
+two-note chime (decaying sine partials, no asset needed). Chapter pauses stay if longer.
+
+### Mastering, metadata and room sound (`src/audio/mastering.py`, `soundscape.py`)
+After the stereo mix, `mastering.master` runs ffmpeg `loudnorm` twice (measure, then apply with `linear=true`, explicit
+`-ar` so ffmpeg does not upsample) to `MASTER_LUFS`/`MASTER_TP`/`MASTER_LRA`; failure falls back to the headroom-trimmed
+mix. `encode_mp3` writes ID3 tags (`tags_for`), one chapter per scene from an ffmetadata file (`chapters_for`, built from
+the scene spans `assemble` returns via `spans_out`) and an optional cover as an attached picture. Room sound: each scene's
+place maps to a room class (`_room_for`: small, hall, outdoor, corridor); a synthetic impulse response per class is
+convolved (`scipy fftconvolve`) with dialogue only, and the tail is overlaid into the following pause so timing is
+unchanged. All knobs are env/yaml settings (`master*`, `room_sound`, `room_level_db`, `mp3_bitrate`, `author`, `cover`).
+
 ### Phase 3.9 - Narrators (`src/narrators.py`)
 Books made of journals, diaries and letters have more than one voice reading the narration. Detection is plain pattern
 matching on headings in the cleaned book ("DR. SEWARD'S DIARY", "Letter, Lucy Westenra to Mina Murray", "Memorandum

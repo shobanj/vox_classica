@@ -236,6 +236,26 @@ class FishAudioTTSDriver(BaseTTSDriver):
         # Speaking speed (1.0 = the voice's natural pace). Cloned Common Voice references are read quickly,
         # so default a bit slower. Override with FISH_SPEED in .env.
         self.speed = float(os.getenv("FISH_SPEED", "0.99"))
+        # Sampling: higher temperature / top_p = more varied, livelier delivery; lower = steadier. Unset = Fish's
+        # own defaults (0.7 / 0.7). Set FISH_TEMPERATURE (0-1) and FISH_TOP_P (0-1) in .env or the project file.
+        self.temperature = float(os.environ["FISH_TEMPERATURE"]) if os.getenv("FISH_TEMPERATURE") else None
+        self.top_p = float(os.environ["FISH_TOP_P"]) if os.getenv("FISH_TOP_P") else None
+
+    _no_speed = False
+
+    def _prosody(self, settings) -> dict:
+        return {} if self._no_speed else {"prosody": {"speed": settings.speed or self.speed}}
+
+    def _refuses_speed(self, resp) -> bool:
+        """Some models (the free S3) reject prosody.speed; remember that and send plain requests from then on."""
+        if resp.status_code == 400 and "prosody" in resp.text and not self._no_speed:
+            self._no_speed = True
+            print(f"  [fish] {self.model} does not support per-line speed; using its default pace")
+            return True
+        return False
+
+    def _sampling(self) -> dict:
+        return {k: v for k, v in (("temperature", self.temperature), ("top_p", self.top_p)) if v is not None}
 
     def _is_clean_english_model(self, m: dict, required_gender: Optional[str] = None) -> bool:
         """
@@ -529,7 +549,8 @@ class FishAudioTTSDriver(BaseTTSDriver):
                     }
                 ],
                 "format": "mp3",
-                "prosody": {"speed": settings.speed or self.speed},
+                **self._prosody(settings),
+                **self._sampling(),
             }
             packed_content = msgpack.packb(payload)
             headers = {
@@ -540,6 +561,9 @@ class FishAudioTTSDriver(BaseTTSDriver):
 
             with httpx.Client(timeout=60.0) as client:
                 resp = client.post(f"{self.base_url}/v1/tts", headers=headers, content=packed_content)
+                if self._refuses_speed(resp):
+                    payload.pop("prosody", None)
+                    resp = client.post(f"{self.base_url}/v1/tts", headers=headers, content=msgpack.packb(payload))
                 if resp.status_code != 200:
                     raise RuntimeError(
                         f"Fish Audio Zero-Shot TTS synthesis failed ({resp.status_code}): {resp.text}"
@@ -557,11 +581,15 @@ class FishAudioTTSDriver(BaseTTSDriver):
                 "text": clean_text,
                 "reference_id": settings.voice_name,
                 "format": "mp3",
-                "prosody": {"speed": settings.speed or self.speed},
+                **self._prosody(settings),
+                **self._sampling(),
             }
 
             with httpx.Client(timeout=45.0) as client:
                 resp = client.post(f"{self.base_url}/v1/tts", headers=headers, json=payload)
+                if self._refuses_speed(resp):
+                    payload.pop("prosody", None)
+                    resp = client.post(f"{self.base_url}/v1/tts", headers=headers, json=payload)
                 if resp.status_code != 200:
                     raise RuntimeError(
                         f"Fish Audio TTS synthesis failed ({resp.status_code}): {resp.text}"

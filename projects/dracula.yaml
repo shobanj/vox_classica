@@ -1,0 +1,21 @@
+# A project file: everything needed to render a story. Run it with
+#   uv run vox_classica.py projects/dracula.yaml
+# Flags still win, e.g.  uv run vox_classica.py projects/dracula.yaml --part 11
+# Precedence: command-line flags > this file > .env > built-in defaults. See src/config.py for every key.
+
+story: data/raw/dracula.txt        # the text; or just a name that lives in data/raw/<name>.txt
+title: Dracula
+
+engine: fish-audio                 # edge-tts | fish-audio | elevenlabs
+voices: elevenlabs                 # commonvoice | parler | elevenlabs (how character voices are made)
+
+max_minutes: 20                    # a longer text is rendered part by part
+# part: 10                         # render this numbered part; leave out to just show the plan
+
+narration: expressive              # off | selective | expressive | all
+scene_transition: chime            # none | pause | chime  (what you hear when the scene changes)
+sounds: true                       # false = no ambience, effects or scene changes
+
+# env:                             # any other setting from .env.example, by name
+#   PAN_MAX: 0.3
+#   SCENE_PAUSE_MS: 1400

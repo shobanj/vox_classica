@@ -1,0 +1,89 @@
+# Sample project file: every option, with what it does and what it accepts.
+# Copy this file, keep only the lines you want to change, and run it with
+#   uv run vox_classica.py projects/mybook.yaml
+# Command-line flags still win:  uv run vox_classica.py projects/mybook.yaml --part 11
+# Precedence: command-line flags > this file > .env > built-in defaults.
+# Every line below except `story` is optional; the value shown is the default unless noted.
+
+# ---------------------------------------------------------------- the text
+story: data/raw/mybook.txt     # REQUIRED. A path to the .txt, or just a name that lives at data/raw/<name>.txt.
+                               # A path elsewhere is copied into data/raw/ for you.
+# title: My Book               # Title for the MP3 tags. Default: taken from the file name / first line.
+# author: Jane Author          # Author for the MP3 tags. Default: read from the "Title, Part N, by Author" line.
+# cover: assets/cover.jpg      # Cover image (jpg/png) embedded in the MP3. Default: none.
+
+# ---------------------------------------------------------------- what to render
+# max_minutes: 20              # A text longer than this is split into parts of about this many minutes. Number.
+# part: 3                      # Which part(s) to render:
+                               #   3      = one part
+                               #   11-15  = parts 11 to 15, one after another
+                               #   all    = every part
+                               # Leave out (or 0) to just print the plan. Parts run in order; if one fails the run stops
+                               # and the same command resumes (finished parts are skipped). New speakers cost credits.
+# plan: false                  # true = only show the parts and what would run, render nothing.
+# design_voices: false         # true = design ElevenLabs voices for the whole cast now and stop (renders nothing).
+                               # Needs engine: fish-audio and voices: elevenlabs. Voices are saved on this machine and
+                               # reused by every part, so this is how to spend ElevenLabs credits once, up front.
+                               # With plan: true it only lists who would get a voice and the credits needed.
+# min_mentions: 5              # With design_voices: skip characters named fewer times than this. Whole number.
+                               # The narrator always gets a voice.
+# force: false                 # true = redo every phase even if its output is newer than its input.
+# rescene: false               # true = rebuild the scene sheet (places, times, ambience) for the part.
+
+# ---------------------------------------------------------------- voices
+# engine: fish-audio           # Speech engine: edge-tts (free, basic) | fish-audio (expressive) | elevenlabs.
+# tts: fish-audio              # Same setting as engine; use either one.
+# voices: elevenlabs           # How each character's voice is made:
+                               #   commonvoice = pick from a free voice bank
+                               #   parler      = design locally with Parler-TTS
+                               #   elevenlabs  = design with ElevenLabs voice design (costs credits per new voice)
+
+# fish_temperature: 0.8        # Fish only. How varied the delivery is, 0 to 1. Higher = livelier, less steady;
+                               # lower = steadier. Leave out for Fish's own default (0.7). Try 0.8-0.9 if voices sound flat.
+# fish_top_p: 0.7              # Fish only. Sampling breadth, 0 to 1; same idea as temperature. Leave out for the default.
+# fish_speed: 0.99             # Fish only. Base speaking speed (1.0 = the voice's natural pace); emotion nudges it per line.
+
+# ---------------------------------------------------------------- narration and emotion
+# narration: selective         # How much emotion direction the narration gets:
+                               #   off        = no emotion tags on narration
+                               #   selective  = only key passages
+                               #   expressive = every sentence gets a mood, restrained for the narrator,
+                               #                fuller for diaries and letters read by their writer
+                               #   all        = tag everything
+# narration_tag_fraction: 0.3  # With selective: the share of narration passages to tag. Number from 0 to 1.
+
+# ---------------------------------------------------------------- scene changes
+# scene_transition: pause      # What you hear when the scene changes: none | pause | chime
+# scene_pause_ms: 1400         # Length of the silence at a scene change, milliseconds. Number.
+# scene_chime_db: -24          # Chime loudness relative to full scale, dB. Negative number; lower = quieter.
+
+# ---------------------------------------------------------------- sound design
+# sounds: true                 # false = no ambience, effects, scene changes or room sound (voices only).
+# stereo: true                 # true = place speakers left/right in the mix; false = mono.
+# pan_max: 0.3                 # How far a voice sits from the centre. 0 (centre) to 1 (hard left/right).
+# ambience_dbfs: -35           # Level of the background ambience, dB. Negative number.
+# room_sound: true             # true = dialogue gets the room's reverb (small room, hall, outdoors, corridor)
+                               # picked from each scene's place. Narration and diary readings stay dry.
+# room_level_db: 0             # Raise (+) or lower (-) the room sound of every scene, dB. Number.
+
+# ---------------------------------------------------------------- mastering and output
+# master: true                 # true = loudness-normalise the finished audio so every part plays at the same level.
+# master_lufs: -16             # Target loudness, LUFS. -16 suits spoken word; -19 is quieter, -14 louder.
+# master_tp: -1.5              # True-peak ceiling, dBTP. Negative number.
+# master_lra: 11               # Loudness range, LU. Lower = more even volume.
+# mp3_bitrate: 192k            # MP3 bitrate: 128k | 160k | 192k | 256k | 320k.
+                               # MP3 gets title/author/track tags and a chapter per scene.
+
+# ---------------------------------------------------------------- language models
+# model: openrouter/...        # Primary LLM, in litellm form. Default: from .env (MODEL).
+# fallback_models:             # Free models tried in order if the primary fails (never paid ones).
+#   - openrouter/some-model:free
+#   - openrouter/another-model:free
+
+# ---------------------------------------------------------------- performance
+# words_per_min: 130           # Speaking rate used to estimate part lengths. Number.
+# discovery_workers: 6         # Parallel LLM calls when finding the cast. Whole number.
+
+# ---------------------------------------------------------------- anything else
+# env:                         # Any other setting from .env.example, by its NAME: value.
+#   SCENE_PAUSE_MS: 1400

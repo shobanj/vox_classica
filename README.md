@@ -100,6 +100,55 @@ bed (birdsong, room tone, wind) and any one-off effects the text calls for (a do
   Set `SFX_GENERATE=0` to turn that off.
 - Turn all of it off with `--no-sounds`.
 
+### Project file
+
+Instead of a story name plus flags, a YAML file can name the story and every option for it:
+
+```yaml
+story: data/raw/dracula.txt     # the text, or just a name that lives in data/raw/<name>.txt
+title: Dracula
+engine: fish-audio
+voices: elevenlabs
+narration: expressive           # off | selective | expressive | all
+scene_transition: chime         # none | pause | chime
+max_minutes: 20
+part: 10                        # 10 | 11-15 | all; leave out to see the plan for a long text
+```
+
+```
+uv run vox_classica.py projects/dracula.yaml            # flags still win: add --part 11
+```
+
+Command-line flags win over the file, the file over `.env`, `.env` over the defaults. Any other setting from
+`.env.example` can go under an `env:` heading by name. A mistyped key or value is reported before anything runs.
+`projects/sample.yaml` lists every option with its allowed values (copy it and keep what you need);
+`projects/dracula.yaml` is a short working example.
+
+### Scene changes
+
+Where the scene sheet says the scene changes, the drama leaves a longer silence (`SCENE_PAUSE_MS`, default 1.4 s) and
+the two ambience beds meet across it. `SCENE_TRANSITION=chime` also rings a soft two-note chime in that silence
+(quiet: `SCENE_CHIME_DB`, default -24 dBFS); `none` treats a scene change like any other paragraph break. Scene changes
+come from the scene sheet, so `--no-sounds` turns them off too.
+
+### Designing every voice up front
+
+`uv run vox_classica.py projects/dracula.yaml --design-voices --plan` lists who would get an ElevenLabs voice and the
+credits needed; without `--plan` it designs them all and renders nothing (`design_voices: true` in the project file does
+the same). The narrator and everyone named at least `--min-mentions` times (default 5) get a voice; voices that already
+exist are kept. The reference clips are saved under `data/voices/designed/<book>/` and every later part reuses them, with
+no ElevenLabs subscription needed afterwards. Works for any story, run once per story.
+
+### Mastering, tags and room sound
+
+- **Mastering.** The finished audio is loudness-normalised (ffmpeg `loudnorm`, two passes) so every part plays at the
+  same level: `MASTER_LUFS` (default -16), `MASTER_TP` (-1.5 dBTP), `MASTER_LRA` (11). `MASTER=0` skips it.
+- **MP3 tags and chapters.** Title, album, author, track (part/parts) and a comment are written; each scene becomes a
+  chapter named after its place. `--author` / `--cover FILE` (or `author:` / `cover:` in the project file) set the
+  author and an embedded cover. `MP3_BITRATE` (default 192k).
+- **Room sound.** Dialogue gets a little reverb matching the scene's place (small room, hall, outdoors, corridor).
+  Narration and diary readings stay dry. `ROOM_SOUND=0` turns it off; `ROOM_LEVEL_DB` makes it stronger or weaker.
+
 ### Journals, diaries and letters (several narrators)
 
 When the text has headings such as "DR. SEWARD'S DIARY" or "Letter, Lucy Westenra to Mina Murray", the narration of
