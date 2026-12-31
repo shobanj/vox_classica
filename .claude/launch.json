@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "studio", "runtimeExecutable": "uv", "runtimeArgs": ["run", "studio.py"], "port": 8765 }
+  ]
+}

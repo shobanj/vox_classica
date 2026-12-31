@@ -3,6 +3,7 @@ import time
 from typing import Optional, Callable
 import soundfile as sf
 from rich.console import Console
+from src.paths import DATA
 from src.models.schemas import Character
 
 console = Console()
@@ -69,7 +70,7 @@ class ParlerVoiceGenerator:
         self,
         characters: list[Character],
         story_name: str,
-        output_dir: str = "data/references",
+        output_dir: str = f"{DATA}/references",
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         force: bool = False,
     ) -> list[Character]:

@@ -16,7 +16,9 @@ import json
 import os
 import re
 
-DIR = "data/narrators"
+from src.paths import DATA
+
+DIR = f"{DATA}/narrators"
 DEFAULT = "default"
 # kinds of document read by the default narrator rather than by the person who wrote them
 DEFAULT_KINDS = {k.strip() for k in os.getenv("NARRATOR_DEFAULT_KINDS", "clipping").split(",") if k.strip()}

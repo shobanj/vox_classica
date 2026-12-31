@@ -1,6 +1,6 @@
 # Vox Classica Studio: web interface design
 
-Status: proposal, 2026-12-31. Stage 1 (section 9) is built; the web interface is not.
+Status: 2026-12-31. Stages 1 and 2 (section 9) are built; stages 3 to 5 are not.
 Mockup: https://claude.ai/artifact/Rdjzz6M3Lzi91KXPtAmXHC (private; sample data, most buttons do nothing)
 
 ## 1. Goal and scope
@@ -217,6 +217,11 @@ the worker must run each project's job in its own process.
 | 4 | Scenes and sounds, Script, line preview | A line can be fixed and heard in the browser |
 | 5 | Render screen, rebuild of out-of-date items, part breaks | A change shows what is stale and rebuilds only that |
 
+Stage 2 notes: the queue is a thread in the server that starts one process per job (`src/studio/`); each project's
+files are under `data/studio/<id>/`, chosen with `STUDIO_DATA` (`src/paths.py`). Analysis does not choose voices;
+that is stage 3, which must also keep voice file paths valid when a project is duplicated. Analysis suggests
+pronunciations from the whole text, before any script exists.
+
 Stage 1 carries the most risk and pays off for the command line too.
 
 ## 10. Open questions
@@ -225,4 +230,4 @@ Stage 1 carries the most risk and pays off for the command line too.
    spending again on voices and speech; it needs a one-off converter.
 2. Should voices be reusable across projects through a voice library? Not planned for the first version.
 3. Is 45 minutes the right maximum part length?
-4. React, or server-rendered pages with htmx? React suits the manuscript editor better; htmx means less tooling.
+4. Decided in stage 2: React, built with Vite (`web/`).

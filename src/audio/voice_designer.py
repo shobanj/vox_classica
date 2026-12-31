@@ -21,10 +21,11 @@ from typing import Callable, Optional
 import httpx
 import imageio_ffmpeg
 
+from src.paths import DATA
 from src.models.schemas import Character
 
 BASE = "https://api.elevenlabs.io"
-DESIGN_DIR = "data/voices/designed"
+DESIGN_DIR = f"{DATA}/voices/designed"
 # a designed voice is told its gender in the prompt, so only gross contradictions are rejected
 FEMALE_MIN_HZ = 140.0
 MALE_MAX_HZ = 200.0

@@ -17,10 +17,11 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from src.paths import DATA
 from src import embeddings
 
 MAX_PASSAGE_CHARS = 700
-INDEX_DIR = "data/index"
+INDEX_DIR = f"{DATA}/index"
 
 
 def split_passages(text: str) -> list[dict]:

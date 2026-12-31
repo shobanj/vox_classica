@@ -15,8 +15,10 @@ import os
 import re
 from typing import Optional
 
+from src.paths import DATA
+
 WORDS_PER_MIN = float(os.getenv("WORDS_PER_MIN", "130"))
-PARTS_DIR = "data/parts"
+PARTS_DIR = f"{DATA}/parts"
 
 _CHAPTER = re.compile(r"^\s*(chapter|book|part|act|canto)\s+[ivxlcdm\d]+\b.*$|^\s*[IVXLC]+\.\s*$", re.I)
 _BREAK = re.compile(r"^\s*([*#~=_-]\s*){3,}\s*$")

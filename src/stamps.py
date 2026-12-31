@@ -8,7 +8,9 @@ import hashlib
 import json
 import os
 
-DIR = "data/state"
+from src.paths import DATA
+
+DIR = f"{DATA}/state"
 
 
 def digest(*values) -> str:

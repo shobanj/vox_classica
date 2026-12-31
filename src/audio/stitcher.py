@@ -12,6 +12,7 @@ console = Console()
 # Configure pydub to use imageio-ffmpeg bundled binary
 pydub.AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 
+from src.paths import DATA
 from src.models.schemas import ScriptNode, Character
 from src.audio.tts_driver import BaseTTSDriver, VoiceSettings
 from src.audio.pacing import line_speed
@@ -73,7 +74,7 @@ class AudioStitcher:
         name = self.tts_driver.__class__.__name__
         return "fish" if "FishAudio" in name else "elevenlabs" if "ElevenLabs" in name else "edge"
 
-    def line_clip(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = "data/output",
+    def line_clip(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = f"{DATA}/output",
                   force: bool = False, before: Optional[Callable[[], None]] = None) -> tuple[str, bool]:
         """
         The audio of one line: made now, or reused if a line with the same words, voice and settings exists.
@@ -172,7 +173,7 @@ class AudioStitcher:
         story_name: str,
         script_nodes: list[ScriptNode],
         characters: list[Character],
-        output_dir: str = "data/output",
+        output_dir: str = f"{DATA}/output",
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         force: bool = False,
         sheet: Optional[dict] = None,

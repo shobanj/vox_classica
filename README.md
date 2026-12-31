@@ -35,6 +35,31 @@ The audio is written to `data/output/<name>.wav` and `data/output/<name>.mp3`.
 A story needs no special formatting. Project Gutenberg texts work; the headers, footers and page numbers are removed.
 Short stories (a few thousand words) are the intended size.
 
+## Web interface
+
+So far it covers uploading a story and analysing it: parts, cast, narrator, document readers and suggested
+pronunciations, with progress, pause and stop. Editing and rendering are still done from the command line.
+
+```powershell
+npm --prefix web install
+```
+
+```powershell
+npm --prefix web run build
+```
+
+```powershell
+uv run studio.py
+```
+
+Then open http://127.0.0.1:8765. The first two are needed once, and the build again after the screens change.
+
+- It listens on this machine only and has no login. Do not expose it to a network.
+- One job runs at a time. A job that hits the daily free-model limit waits and carries on after the reset.
+- Each project lives in `data/studio/<id>/`, separate from the command line's files in `data/`. Existing books are
+  not imported.
+- `job.log` in the project's folder has the full output of its jobs.
+
 ## Choosing engines
 
 Pick one **speech engine** (`--tts`) and one **voice source** (`--voices`).

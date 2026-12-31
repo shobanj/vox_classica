@@ -15,9 +15,10 @@ from typing import Callable, Optional
 
 import requests
 
+from src.paths import DATA
 from src.llm import completion
 
-DIR = "data/pronunciations"
+DIR = f"{DATA}/pronunciations"
 CHUNK_CHARS = 5000
 WIKTIONARY_MAX = 80
 
@@ -65,7 +66,7 @@ def apply(text: str, mapping: dict[str, str]) -> str:
 def region_hint(story: str) -> str:
     """'Tamil, Tamil Nadu' from the region the voice designer inferred, if it has run."""
     try:
-        with open(f"data/voices/designed/{story}/region.json", encoding="utf-8") as f:
+        with open(f"{DATA}/voices/designed/{story}/region.json", encoding="utf-8") as f:
             r = json.load(f)
         return ", ".join(x for x in (r.get("language"), r.get("place")) if x)
     except Exception:

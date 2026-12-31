@@ -11,24 +11,8 @@ from rich.console import Console
 # and .env have been loaded.
 
 
-def main():
-    # A project file (.yaml) can stand in for the story name and carry every option; see src/config.py.
-    # Its settings go into the environment before .env is read, so they win over .env; flags win over both.
-    project = None
-    yaml_path = next((a for a in sys.argv[1:] if a.lower().endswith((".yaml", ".yml"))), None)
-    if yaml_path:
-        from src import config as _config
-        try:
-            project = _config.load(yaml_path)
-            _config.stage_story(project)
-        except _config.ConfigError as e:
-            print(f"Project file error: {e}")
-            return
-        os.environ.update(project.env)
-    load_dotenv()
-    from src import pipeline
-    from src.llm import DailyLimitReached
-
+def build_parser() -> argparse.ArgumentParser:
+    """Every option and its default. The web interface's jobs use the same ones."""
     parser = argparse.ArgumentParser(description="Automated Multi-Speaker Audio Drama Engine")
     parser.add_argument("story_name", type=str, help="Name of the story to process (e.g., 'the_gift_of_the_magi'), "
                                                       "or a project .yaml file that names the story and its options")
@@ -51,6 +35,28 @@ def main():
     parser.add_argument("--rescript", action="store_true",
                         help="write the script again for this part, replacing hand edits to it")
     parser.add_argument("--plan", action="store_true", help="show how a long text splits into parts, then stop")
+    return parser
+
+
+def main():
+    # A project file (.yaml) can stand in for the story name and carry every option; see src/config.py.
+    # Its settings go into the environment before .env is read, so they win over .env; flags win over both.
+    project = None
+    yaml_path = next((a for a in sys.argv[1:] if a.lower().endswith((".yaml", ".yml"))), None)
+    if yaml_path:
+        from src import config as _config
+        try:
+            project = _config.load(yaml_path)
+            _config.stage_story(project)
+        except _config.ConfigError as e:
+            print(f"Project file error: {e}")
+            return
+        os.environ.update(project.env)
+    load_dotenv()
+    from src import pipeline
+    from src.llm import DailyLimitReached
+
+    parser = build_parser()
     if project:
         parser.set_defaults(**project.args)
     args = parser.parse_args()

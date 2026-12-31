@@ -13,6 +13,7 @@ from typing import Callable, Optional
 
 from rich.console import Console
 
+from src.paths import DATA
 from src import lines, parts, stamps
 from src.models.schemas import Character, DiscoveredCharacter
 
@@ -78,9 +79,9 @@ class Job:
         self.report = report or Reporter()
         self.project = project
         self.book = args.story_name
-        self.raw_path = f"data/raw/{self.book}.txt"
-        self.cleaned_path = f"data/cleaned/{self.book}.txt"
-        self.profiles_path = f"data/profiles/{self.book}.jsonl"
+        self.raw_path = f"{DATA}/raw/{self.book}.txt"
+        self.cleaned_path = f"{DATA}/cleaned/{self.book}.txt"
+        self.profiles_path = f"{DATA}/profiles/{self.book}.jsonl"
         self.plan: list[dict] = []
         self.part = 0                       # 0 = the whole book in one piece
         self.sheet: Optional[dict] = None
@@ -101,19 +102,19 @@ class Job:
 
     @property
     def script_path(self) -> str:
-        return f"data/scripts/{self.unit}.jsonl"
+        return f"{DATA}/scripts/{self.unit}.jsonl"
 
     @property
     def scenes_path(self) -> str:
-        return f"data/scenes/{self.unit}.json"
+        return f"{DATA}/scenes/{self.unit}.json"
 
     @property
     def wav_path(self) -> str:
-        return os.path.join("data/output", f"{self.unit}.wav")
+        return os.path.join(f"{DATA}/output", f"{self.unit}.wav")
 
     @property
     def mp3_path(self) -> str:
-        return os.path.join("data/output", f"{self.unit}.mp3")
+        return os.path.join(f"{DATA}/output", f"{self.unit}.mp3")
 
     @property
     def engine(self) -> str:
@@ -268,6 +269,11 @@ def prepare_voices(job: Job) -> None:
             shared = f", same voice as {narr['matches_tag']}" if narr.get("matches_tag") else ""
             job.report.log(f"[yellow]Narrator: {narr['person']}-person, {narr['gender']}, {narr['age_range']}, "
                            f"{narr['accent']}{shared}[/yellow]\n  [dim]{narr.get('rationale', '')}[/dim]")
+
+    if getattr(args, "no_seed", False):                     # the web interface chooses voices in a later step
+        if narrator_added or narrator_updated:
+            job.save_characters(cast)
+        return
 
     use_commonvoice = args.voices == "elevenlabs" or (
         args.voices == "commonvoice" and os.path.exists("data/voices/voices.db"))
@@ -489,7 +495,7 @@ def pronunciations(job: Job) -> None:
     from src import pronunciation
     book, unit = job.book, job.unit
     table = pronunciation.load(book)
-    scanned_path = f"data/pronunciations/{book}.scanned.json"      # parts already searched for new terms
+    scanned_path = f"{DATA}/pronunciations/{book}.scanned.json"      # parts already searched for new terms
     scanned = json.loads(job.read(scanned_path)) if os.path.exists(scanned_path) else []
     if not table or (job.multi and unit not in scanned):
         nodes = lines.load_script(job.script_path)
@@ -499,7 +505,7 @@ def pronunciations(job: Job) -> None:
                 table = pronunciation.propose(book, nodes, characters, job.model, pronunciation.region_hint(book),
                                               progress=job.report.updater(bar, task, "[cyan]Phase 3.8: "))
             if job.multi:
-                os.makedirs("data/pronunciations", exist_ok=True)
+                os.makedirs(f"{DATA}/pronunciations", exist_ok=True)
                 with open(scanned_path, "w", encoding="utf-8") as f:
                     json.dump(sorted(set(scanned) | {unit}), f)
             job.report.log(f"[bold green]Phase 3.8: {len(table)} terms -> {pronunciation.path_for(book)}"
@@ -590,7 +596,7 @@ def _render_is_current(job: Job) -> bool:
     if not os.path.exists(job.script_path):
         return False
     book = job.book
-    older = (job.script_path, f"data/pronunciations/{book}.json", f"data/narrators/{book}.json",
+    older = (job.script_path, f"{DATA}/pronunciations/{book}.json", f"{DATA}/narrators/{book}.json",
              job.scenes_path if job.sheet else "", job.project.path if job.project else "")
     return stamps.is_current(job.unit, "render", render_inputs(job), job.wav_path, older)
 
@@ -705,7 +711,7 @@ def render(job: Job) -> None:
 
             AudioStitcher(tts_driver=driver).render_and_stitch(
                 story_name=job.unit, pronunciation_story=job.book, script_nodes=nodes, characters=cast,
-                output_dir="data/output", progress_callback=on_line, force=job.args.force, sheet=job.sheet,
+                output_dir=f"{DATA}/output", progress_callback=on_line, force=job.args.force, sheet=job.sheet,
                 metadata=_metadata(job), check_cancel=job.report.check)
             stamps.put(job.unit, "render", render_inputs(job))      # as built, with the voices just assigned
             bar.update(task, completed=100, description="[green]Phase 4 Complete! Audio rendered successfully.")
