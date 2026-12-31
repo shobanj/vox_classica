@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 
-from src import narrators
+from src import lines, narrators
 from src.extractors.character_extractor import age_range_for
 from src.models.schemas import Character, VoiceProfile
 from src.studio import db
@@ -74,8 +74,11 @@ class Book:
             shutil.copyfile(self.profiles, self.path("history", f"cast_{number:05d}"))
             shutil.copyfile(self._readers_path(), self.path("history", f"cast_{number:05d}.readers")) \
                 if os.path.exists(self._readers_path()) else None
+            if os.path.isdir(self.path("scripts")):
+                shutil.copytree(self.path("scripts"), self.path("history", f"cast_{number:05d}.scripts"))
             for old in self._history()[:-UNDO_LIMIT]:
                 os.remove(old)
+                shutil.rmtree(old + ".scripts", ignore_errors=True)
         self._write(self.profiles, "".join(c.model_dump_json() + "\n" for c in cast))
 
     def _history(self) -> list[str]:
@@ -92,6 +95,9 @@ class Book:
         os.replace(last, self.profiles)
         if os.path.exists(last + ".readers"):
             os.replace(last + ".readers", self._readers_path())
+        if os.path.isdir(last + ".scripts"):
+            shutil.copytree(last + ".scripts", self.path("scripts"), dirs_exist_ok=True)
+            shutil.rmtree(last + ".scripts")
 
     def _find(self, cast: list, tag: str) -> Character:
         found = next((c for c in cast if c.tag == tag), None)
@@ -135,6 +141,28 @@ class Book:
         self.save_cast(cast)
         if c.canonical_name != old_name:
             self._rename_reader(old_name, c.canonical_name)
+            self._relabel({tag: c})
+
+    def set_narrator(self, tag: str) -> None:
+        """Who tells the story: a separate storyteller, or (tag of a character) that character in their own voice."""
+        from src.extractors.narrator_profiler import MARKER
+        cast = self.cast()
+        narrator = next((c for c in cast if self._is_narrator(c)), None)
+        if not narrator:
+            raise BookError("This book has no narrator yet.")
+        vp = narrator.base_voice_profile
+        source = None if tag in ("", narrator.tag) else self._find(cast, tag)
+        if (source.tag if source else "") == vp.same_voice_as:
+            return
+        vp.same_voice_as = source.tag if source else ""
+        theirs = source.base_voice_profile if source else None
+        vp.reference_audio_path = theirs.reference_audio_path if theirs else ""
+        vp.seed_dialogue = theirs.seed_dialogue if theirs else ""
+        vp.voice_locked = False
+        if not vp.physical_voice_notes.startswith(MARKER):          # so a render does not work it out again
+            vp.physical_voice_notes = f"{MARKER} chosen by you"
+        self.save_cast(cast)
+        shutil.rmtree(self.pending_dir(narrator.tag), ignore_errors=True)
 
     def merge(self, tags: list[str], keep: str) -> None:
         cast = self.cast()
@@ -158,6 +186,7 @@ class Book:
             if c.base_voice_profile.same_voice_as in gone:
                 c.base_voice_profile.same_voice_as = "" if c.tag == keep else keep
         self.save_cast(cast)
+        self._relabel({o.tag: target for o in others})
         for other in others:
             self._rename_reader(other.canonical_name, target.canonical_name)
 
@@ -171,6 +200,9 @@ class Book:
             if x.base_voice_profile.same_voice_as == tag:
                 x.base_voice_profile.same_voice_as = ""
         self.save_cast(cast)
+        narrator = next((x for x in cast if self._is_narrator(x)), None)
+        if narrator:
+            self._relabel({tag: narrator})
         self._rename_reader(c.canonical_name, narrators.DEFAULT)
 
     def add(self, name: str) -> str:
@@ -204,6 +236,19 @@ class Book:
                     out.setdefault(a, by_tag[b].canonical_name)
                     out.setdefault(b, by_tag[a].canonical_name)
         return out
+
+    def _relabel(self, moves: dict) -> None:
+        """Lines spoken by a character who was merged, removed or renamed: {old tag: who speaks them now}."""
+        for path in glob.glob(self.path("scripts", "*.jsonl")):
+            nodes = lines.read_script(path)
+            hit = [n for n in nodes if n.speaker_tag in moves]
+            for n in hit:
+                to = moves[n.speaker_tag]
+                n.speaker_tag, n.speaker_name = to.tag, to.canonical_name
+                if to.tag == "NARRATOR":
+                    n.node_type = "narration"
+            if hit:
+                lines.save_script(path, nodes)
 
     # ---- documents and who reads them ------------------------------------ #
     def _readers_path(self) -> str:

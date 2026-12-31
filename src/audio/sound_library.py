@@ -111,6 +111,28 @@ class SoundLibrary:
         self._save()
         return result
 
+    def alternatives(self, phrase: str, kind: str, exclude: set, count: int = 3) -> list[dict]:
+        """Up to `count` library sounds for the phrase for a person to choose between, skipping file paths in
+        `exclude`. Nothing is remembered as the answer for the phrase."""
+        if not self.key:
+            raise RuntimeError("FREESOUND_API_KEY is not set in .env")
+        phrase = re.sub(r"\s+", " ", phrase.strip().lower())
+        words, found = _words(phrase), []
+        for q in _queries(phrase):
+            results = [s for s in self._search(q, kind, True) if _license_ok(s.get("license", ""), self.allowed)]
+            for sound in sorted(results, key=lambda s: _score(s, words), reverse=True):
+                slug = re.sub(r"[^a-z0-9]+", "_", phrase)[:40].strip("_")
+                path = os.path.join(self.root, kind, f"{slug}_{sound['id']}.wav").replace(os.sep, "/")
+                if path in exclude or any(f["id"] == sound["id"] for f in found):
+                    continue
+                try:
+                    found.append(self._download(sound, kind, phrase, q))
+                except Exception as e:
+                    print(f"  [sounds] download failed for {sound.get('id')}: {type(e).__name__}: {str(e)[:100]}")
+                if len(found) >= count:
+                    return found
+        return found
+
     # ---- search + download ----------------------------------------------------------------------------------
     def _throttle(self):
         wait = 0.7 - (time.time() - self._last_call)    # stay well inside the burst limit
@@ -194,7 +216,7 @@ class SoundLibrary:
         return (bool(os.getenv("ELEVENLABS_API_KEY")) and os.getenv("SFX_GENERATE", "1") != "0"
                 and self.generated < int(os.getenv("ELEVENLABS_SFX_MAX", "12")))
 
-    def _generate(self, phrase: str, kind: str) -> Optional[dict]:
+    def _generate(self, phrase: str, kind: str, suffix: str = "") -> Optional[dict]:
         """Generate the sound with ElevenLabs when the library has nothing suitable (costs credits)."""
         import imageio_ffmpeg
         body = {"text": phrase, "prompt_influence": 0.5}
@@ -218,7 +240,7 @@ class SoundLibrary:
         slug = re.sub(r"[^a-z0-9]+", "_", phrase)[:40].strip("_")
         d = os.path.join(self.root, kind)
         os.makedirs(d, exist_ok=True)
-        mp3, wav = os.path.join(d, f"gen_{slug}.mp3"), os.path.join(d, f"gen_{slug}.wav")
+        mp3, wav = os.path.join(d, f"gen_{slug}{suffix}.mp3"), os.path.join(d, f"gen_{slug}{suffix}.wav")
         with open(mp3, "wb") as f:
             f.write(r.content)
         _, _, lufs = KINDS[kind]
@@ -276,21 +298,35 @@ def llm_judge(model_name: str):
     return judge
 
 
-def resolve_sheet(sheet: dict, library: SoundLibrary, log=print) -> dict:
+def resolve_sheet(sheet: dict, library: SoundLibrary, log=print, progress=None) -> dict:
     """Fill in 'ambience_files' on each scene and 'file' on each effect. Entries already resolved are kept."""
+    total = sum(len(s.get("ambience", [])) for s in sheet["scenes"]) + len(sheet["effects"])
+    done = 0
+
+    def report(more: int = 0):
+        nonlocal done
+        done += more
+        if progress:
+            progress("Finding sounds...", done, total)
+
+    report()
     for s in sheet["scenes"]:
         files = s.get("ambience_files")
         if files is not None and len(files) == len(s.get("ambience", [])) and all(f and os.path.exists(f) for f in files):
+            report(len(files))
             continue
         s["ambience_files"] = []
         for phrase in s.get("ambience", []):
             hit = library.get(phrase, "ambience")
             log(f"  scene {s['id']} ambience {phrase!r}: " + (f"{hit['name']} (#{hit['id']})" if hit else "no match"))
             s["ambience_files"].append(hit["file"] if hit else None)
+            report(1)
     for e in sheet["effects"]:
         if e.get("file") and os.path.exists(e["file"]):
+            report(1)
             continue
         hit = library.get(e["sound"], "effect")
         log(f"  node {e['node']} effect {e['sound']!r}: " + (f"{hit['name']} (#{hit['id']})" if hit else "no match"))
         e["file"] = hit["file"] if hit else None
+        report(1)
     return sheet

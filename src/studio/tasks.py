@@ -53,6 +53,11 @@ def match(job, book: Book, payload: dict, job_id: int) -> None:
     counts = book.mentions(cast)
     want = [c for c in cast if not book.voice_file(c)
             and (c.tag == "NARRATOR" or c.is_narrator or counts[c.tag] >= MAIN_MENTIONS)]
+    # someone who speaks with another's voice gets it by that other character getting one
+    by = {c.tag: c for c in cast}
+    sources = [by[c.base_voice_profile.same_voice_as] for c in want if c.base_voice_profile.same_voice_as in by]
+    want = [c for c in want if c.base_voice_profile.same_voice_as not in by]
+    want += [s for s in sources if s not in want and not book.voice_file(s)]
     if not want:
         return
     matcher = VoiceMatcher()
@@ -134,6 +139,109 @@ def hear(job, book: Book, payload: dict, job_id: int) -> None:
         book.save_words(table)
 
 
-KINDS = {"fill": fill, "match": match, "another": another, "design": design, "hear": hear}
+def _part_job(job, book: Book, number: int):
+    """Point the pipeline job at one part, using the parts analysis made."""
+    from src.studio.script import Part
+    part = Part(book, number)
+    job.plan, job.part = part.plan, number
+    return part
+
+
+# the activities of writing a part, and how each one's progress messages begin
+WRITING = [("Split the text into speakers", r"^Tagging paragraphs"),
+           ("Direct the dialogue", r"^Enriching dialogue"),
+           ("Direct the narration", r"^Directing "),
+           ("Plan the scenes", r"^Scene sheet \("),
+           ("Find sounds", r"^Finding sounds")]
+
+
+def script(job, book: Book, payload: dict, job_id: int) -> None:
+    """Write the script, scene sheet and sounds of one part, or of every part. What is already up to date is not
+    done again, and writing a script again keeps the user's line changes."""
+    from src import pipeline
+    from src.studio.run_job import Checklist
+    from src.studio.script import plan
+    every = bool(payload.get("all"))
+    numbers = [p["n"] for p in plan(book)] if every else [payload["part"]]
+    job.args.rescript = bool(payload.get("again"))
+    for finished, number in enumerate(numbers):
+        part = _part_job(job, book, number)
+        overall = {"label": "Parts finished", "state": "running", "done": finished,
+                   "total": len(numbers)} if every else None
+        checklist = job.report.bar.checklist = Checklist(WRITING, overall)
+        if not os.getenv("FREESOUND_API_KEY"):
+            checklist.skip(4, "no Freesound key")
+        _step(job, job_id, f"Part {number} of {len(numbers)}" if every else f"Writing part {number}")
+        checklist.at(0)
+        job.report.bar.show()
+
+        before = os.path.getmtime(part.script_path) if part.exists() else 0
+        pipeline.script(job)
+        if part.exists() and os.path.getmtime(part.script_path) != before:
+            lost = part.reapply_edits()
+            if lost:
+                job.report.log(f"{lost} of your changes have no matching line in the new script")
+        for index, activity in ((3, pipeline.scenes), (4, pipeline.sounds)):
+            checklist.at(index)
+            job.report.bar.show()
+            activity(job)
+        checklist.at(len(WRITING))
+        if overall:
+            overall["done"] = finished + 1
+        job.report.bar.show()
+
+
+def preview(job, book: Book, payload: dict, job_id: int) -> None:
+    """Voice one line as a render would, so it can be heard."""
+    from src import pipeline, pronunciation
+    from src.audio.stitcher import AudioStitcher
+    part = _part_job(job, book, payload["part"])
+    _step(job, job_id, "Recording the line")
+    nodes = part.nodes()
+    node = part._node(nodes, payload["line_id"])
+    signature = part.signature(node)
+    speaking = node.model_copy()
+    everyone = book.cast()
+    pipeline.narrators_step(job)                       # a letter is read by its writer
+    pipeline._narrated(job, nodes, everyone)
+    speaking = next(n for n in nodes if n.line_id == node.line_id)
+    cast = pipeline._speaking_cast(job, [speaking], everyone)
+    stitcher = AudioStitcher(pipeline._driver(job, [speaking]))
+    voices = stitcher._resolve_character_voices(cast)
+    path, _ = stitcher.line_clip(speaking, voices, pronunciation.active(book.words()),
+                                 output_dir=book.path("output"), force=bool(payload.get("again")))
+    previews = book._json(part.previews_path(), {})
+    previews[node.line_id] = {"file": path.replace("\\", "/"), "signature": signature}
+    book._write(part.previews_path(), json.dumps(previews))
+
+
+def sound(job, book: Book, payload: dict, job_id: int) -> None:
+    """Offer other sounds for a cue or a background: from the library, or generated."""
+    from src.audio.sound_library import SoundLibrary
+    part = _part_job(job, book, payload["part"])
+    target, sheet = payload["target"], part.sheet()
+    kind, *rest = target.split("-")
+    if kind == "effect":
+        effect = part._effect(sheet, rest[0])
+        phrase, current = effect["sound"], effect.get("file")
+    else:
+        scene, index = part._scene(sheet, int(rest[0])), int(rest[1])
+        files = scene.get("ambience_files") or []
+        phrase, current = scene["ambience"][index], files[index] if index < len(files) else None
+    _step(job, job_id, f"Looking for “{phrase}”")
+    library = SoundLibrary()
+    seen = {current} | {o["file"] for o in part.offers(target)}
+    if payload.get("generate"):
+        made = library._generate(phrase, kind, suffix=f"_{job_id}")
+        found = [made] if made else []
+    else:
+        found = library.alternatives(phrase, kind, seen)
+    if not found:
+        raise BookError("No other sound was found. Try different words.")
+    offers = [{"file": f["file"], "name": f["name"], "by": f["username"]} for f in found]
+    book._write(f"{part.offer_dir(target)}/offers.json", json.dumps(offers))
+
+
+KINDS = {"script": script, "preview": preview, "sound": sound, "fill": fill, "match": match, "another": another, "design": design, "hear": hear}
 # jobs that rewrite the cast: the screens do not edit it while one is waiting or running
-REWRITE_CAST = ("analyse", "fill", "match")
+REWRITE_CAST = ("analyse", "fill", "match", "script")

@@ -1,6 +1,6 @@
 # Vox Classica Studio: web interface design
 
-Status: 2026-12-31. Stages 1 to 3 (section 9) are built; stages 4 and 5 are not.
+Status: 2026-12-31. Stages 1 to 4 (section 9) are built; stage 5 is not.
 Mockup: https://claude.ai/artifact/Rdjzz6M3Lzi91KXPtAmXHC (private; sample data, most buttons do nothing)
 
 ## 1. Goal and scope
@@ -226,6 +226,14 @@ Stage 3 notes: the screens edit the project's own files (`src/studio/book.py`); 
 (`src/studio/tasks.py`). A voice the user chooses is marked `voice_locked`. Cast history gives undo. Not built from
 section 2: flagging probable false matches, and showing which values the user changed
 (the cast as analysed is kept beside the edited one, for that).
+
+Stage 4 notes: line changes are written into the part's script and also recorded against the words the line had when
+written, so they survive writing it again (`src/studio/script.py`). Sounds are edited on the script screen; there is
+no separate sounds screen. A line preview is made the way a render makes it, so a render can reuse the clip. The
+progress of smaller jobs appears beside the item and in a bar pinned to the bottom. Moving a part break is stage 5.
+
+Added after first use: the narrator tab chooses between a separate storyteller and a character; all parts can be
+written in one job; a job with several activities lists them, each with its own progress.
 
 Stage 1 carries the most risk and pays off for the command line too.
 

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { api } from './api.js'
+import { Progress, find } from './tasks.jsx'
 
-export default function Voices({ book, send, base, busy }) {
+export default function Voices({ book, send, base, busy, tasks }) {
   const [all, setAll] = useState(false)
   const [design, setDesign] = useState(null)          // { tag, description } while the description is being edited
   const [problem, setProblem] = useState('')
@@ -35,6 +36,7 @@ export default function Voices({ book, send, base, busy }) {
             Choose voices for {without} without one
           </button>
         </div>
+        <Progress task={find(tasks, 'match')} />
         {!book.has_library && <p className="warning">The free voice library has not been set up on this machine
           (data/voices/voices.db).</p>}
         {!book.can_design && <p>Designing new voices needs an ElevenLabs key in .env.</p>}
@@ -70,6 +72,7 @@ export default function Voices({ book, send, base, busy }) {
               </button>
             )}
           </div>
+          <Progress task={find(tasks, ['another', 'design'], { tag: c.tag })} />
           {design?.tag === c.tag && (
             <form onSubmit={submit} className="stack">
               <label>Description of the voice

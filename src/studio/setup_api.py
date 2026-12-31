@@ -103,6 +103,11 @@ def undo(project_id: str):
     _apply(_editable(project_id).undo)
 
 
+@router.patch("/narrator")
+def narrator(project_id: str, body: dict = Body(...)):
+    _apply(_editable(project_id).set_narrator, str(body.get("tag", "")))
+
+
 # ---- documents ------------------------------------------------------------ #
 @router.patch("/documents/{start_line}")
 def set_reader(project_id: str, start_line: int, body: dict = Body(...)):
@@ -196,6 +201,6 @@ def start_task(project_id: str, kind: str, body: dict = Body(default={})):
             raise HTTPException(400, "No such word.")
     if kind not in ("fill", "match", "another", "design", "hear"):
         raise HTTPException(404, "no such task")
-    if kind != "hear" and db.active_kinds(project_id) - {"hear"}:
+    if kind != "hear" and db.active_kinds(project_id) - {"hear", "preview"}:
         raise HTTPException(409, "This project already has a job. Wait for it, or stop it.")
     return {"job": db.add_job(project_id, kind, payload=payload)}

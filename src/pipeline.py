@@ -477,8 +477,10 @@ def sounds(job: Job) -> None:
         job.report.check()
         from src.audio.sound_library import SoundLibrary, llm_judge, resolve_sheet
         job.report.log("[cyan]Phase 3.7: Finding sounds (cached after the first time)...[/cyan]")
-        resolve_sheet(sheet, SoundLibrary(judge=llm_judge(job.model)),
-                      log=lambda m: job.report.log(f"[dim]{m}[/dim]"))
+        with job.report.task("Finding sounds...") as (bar, task):
+            resolve_sheet(sheet, SoundLibrary(judge=llm_judge(job.model)),
+                          log=lambda m: job.report.log(f"[dim]{m}[/dim]"),
+                          progress=job.report.updater(bar, task))
         lines.save_sheet(path, sheet)
     elif pending:
         job.report.log("[yellow]Phase 3.7: FREESOUND_API_KEY not set; sounds not fetched.[/yellow]")

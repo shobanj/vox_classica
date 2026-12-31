@@ -65,6 +65,8 @@ _irs: dict[tuple[str, int], "object"] = {}
 def _room_for(scene: Optional[dict]) -> Optional[str]:
     if not scene:
         return None
+    if scene.get("room"):                                    # chosen by hand
+        return scene["room"] if scene["room"] in ROOMS else None
     place = f"{scene.get('place', '')} {scene.get('setting', '')}".lower()
     if (scene.get("setting") or "").lower().startswith("ext") or any(w in place for w in _OUTDOOR_WORDS):
         if not any(w in place for w in ("church", "cathedral", "chapel", "crypt")) or "yard" in place:

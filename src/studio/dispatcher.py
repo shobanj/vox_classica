@@ -66,7 +66,7 @@ class Dispatcher:
         if any(now - j["heartbeat"] <= STALE_S for j in running):
             return                                      # a job from before a restart is still at work
 
-        queued = sorted(db.jobs_in("queued"), key=lambda j: j["kind"] != "hear")     # someone is waiting to listen
+        queued = sorted(db.jobs_in("queued"), key=lambda j: j["kind"] not in ("hear", "preview"))     # someone is waiting to listen
         if queued:
             self.launch(queued[0])
 

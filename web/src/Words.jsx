@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { Saved } from './fields.jsx'
+import { Progress, active, find } from './tasks.jsx'
 
 const STATUS = { waiting: 'Waiting', changed: 'Changed, not heard', approved: 'Approved', rejected: 'Rejected' }
 const PAGE = 50
 
-export default function Words({ book, send, base }) {
+export default function Words({ book, send, base, tasks }) {
   const [filter, setFilter] = useState('all')
   const [limit, setLimit] = useState(PAGE)
 
@@ -33,6 +34,7 @@ export default function Words({ book, send, base }) {
           <tbody>
             {shown.slice(0, limit).map((w) => {
               const path = `/words/${encodeURIComponent(w.term)}`
+              const job = find(tasks, 'hear', { term: w.term })
               return (
                 <tr key={w.term}>
                   <td><strong>{w.term}</strong><div className="note">{w.sample}</div></td>
@@ -46,7 +48,8 @@ export default function Words({ book, send, base }) {
                     {w.heard
                       ? <audio controls preload="none" aria-label={`${w.term} spoken`}
                         src={`${base}${path}/audio?v=${encodeURIComponent(w.respelling)}`} />
-                      : <button onClick={() => send('/tasks/hear', 'POST', { term: w.term })}>Record</button>}
+                      : !active(job) && <button onClick={() => send('/tasks/hear', 'POST', { term: w.term })}>Record</button>}
+                    <Progress task={job} />
                   </td>
                   <td>
                     <div className="row">

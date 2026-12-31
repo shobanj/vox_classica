@@ -1,0 +1,101 @@
+// Progress of the smaller jobs: shown beside the thing being worked on, and in a bar pinned to the bottom of the window.
+import { api } from './api.js'
+
+const BUSY = ['queued', 'running', 'paused', 'waiting']
+const QUICK = ['hear', 'preview']                 // these do not stop other changes
+
+export const isBusy = (tasks) => tasks.some((t) => BUSY.includes(t.state) && !QUICK.includes(t.kind))
+export const tasksKey = (tasks) => tasks.map((t) => `${t.id}:${t.state}`).join()
+export const active = (task) => Boolean(task) && BUSY.includes(task.state)
+
+// The newest job about one thing: find(tasks, ['another', 'design'], { tag })
+export const find = (tasks, kinds, payload = {}) => tasks.findLast((t) =>
+  [kinds].flat().includes(t.kind) && Object.entries(payload).every(([k, v]) => t.payload[k] === v))
+
+const stop = (task) => api(`/jobs/${task.id}/cancel`, { method: 'POST' }).catch(() => {})
+
+// "Direct the dialogue (step 2 of 5)", for the one-line bar
+function current(task) {
+  const activities = task.steps.filter((s) => s.label !== 'Parts finished')
+  const i = activities.findIndex((s) => s.state === 'running')
+  return i < 0 ? '' : `: ${activities[i].label} (step ${i + 1} of ${activities.length})`
+}
+
+function State({ task }) {
+  if (task.state === 'failed') return <span className="error">{task.step}: {task.error}</span>
+  if (task.state === 'waiting') return <span className="warning">The daily limit for free model calls is used up. It
+    carries on after the reset.</span>
+  return (
+    <>
+      <strong>{task.state === 'queued' ? 'Waiting for its turn' : (task.step || 'Starting') + current(task)}</strong>
+      {task.state === 'running' && (task.total > 0
+        ? <progress value={task.done} max={task.total} /> : <progress />)}
+      {task.message && <span className="note">{task.message}</span>}
+    </>
+  )
+}
+
+// The activities of a longer job, ticked off as they finish
+function Checklist({ task }) {
+  return (
+    <ol className="checklist">
+      {task.steps.map((s) => (
+        <li key={s.label} className={s.state}>
+          <span aria-label={s.state}>{{ done: '✓', running: '▶', skipped: '–' }[s.state] || '○'}</span>
+          <span>{s.label}</span>
+          {s.state === 'done' ? <progress value={1} max={1} />
+            : s.state === 'running' ? (s.total > 0 ? <progress value={s.done} max={s.total} />
+              : <progress {...(task.state === 'running' ? {} : { value: 0 })} />)
+              : <progress value={0} max={1} />}
+          <span className="note">{s.total > 1 ? `${s.state === 'done' ? s.total : s.done} of ${s.total}` : ''}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export function Progress({ task }) {
+  if (!task) return null
+  if (task.steps.length > 0 && task.state !== 'failed') return (
+    <div id={`task-${task.id}`} aria-live="polite">
+      <div className="progress">
+        <strong>{task.state === 'queued' ? 'Waiting for its turn' : task.step}</strong>
+        <button onClick={() => stop(task)}>Stop</button>
+      </div>
+      {task.state === 'waiting' && <State task={task} />}
+      <Checklist task={task} />
+    </div>
+  )
+  return (
+    <div className="progress" id={`task-${task.id}`} aria-live="polite">
+      <State task={task} />
+      <button onClick={() => stop(task)}>{task.state === 'failed' ? 'Dismiss' : 'Stop'}</button>
+    </div>
+  )
+}
+
+export function TaskBar({ tasks, error, onClear }) {
+  const task = tasks.find((t) => t.state === 'running') || tasks.find((t) => active(t))
+    || tasks.findLast((t) => t.state === 'failed')
+  if (!task && !error) return null
+  const others = tasks.filter((t) => active(t) && t !== task).length
+  const show = () => document.getElementById(`task-${task.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  return (
+    <div className="taskbar" role="status">
+      {error && (
+        <div className="progress">
+          <span className="error" role="alert">{error}</span>
+          <button onClick={onClear}>Dismiss</button>
+        </div>
+      )}
+      {task && (
+        <div className="progress">
+          <State task={task} />
+          {others > 0 && <span className="note">{others} more waiting</span>}
+          <button onClick={show}>Show</button>
+          <button onClick={() => stop(task)}>{task.state === 'failed' ? 'Dismiss' : 'Stop'}</button>
+        </div>
+      )}
+    </div>
+  )
+}

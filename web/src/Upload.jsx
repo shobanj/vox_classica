@@ -17,6 +17,7 @@ export default function Upload() {
     setInfo(null)
     setCount(0)
     setError('')
+    setFields((f) => ({ ...f, title: '', author: '' }))      // the new file supplies its own
   }
 
   // Ask what the text would become, again when the number of parts settles

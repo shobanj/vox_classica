@@ -37,10 +37,19 @@ Short stories (a few thousand words) are the intended size.
 
 ## Web interface
 
-It covers setting up a book: upload and analysis (with progress, pause and stop), then tabs to edit the cast, the
-narrator and who reads each document, to choose or design voices, and to check pronunciations. Scripts, sounds and
-rendering are still done from the command line.
+It covers setting up a book and checking its scripts: upload and analysis (with progress, pause and stop), then tabs to edit the cast, the
+narrator and who reads each document, to choose or design voices, to check pronunciations, and to edit each part's
+script and sounds. Rendering is still done from the command line.
 
+- **Script and sounds** writes one part at a time. Select a line to change its words, mood tags or speaker, record
+  just that line, or add a sound before, during or after it. Select a scene heading to change its room or background
+  sound. **Find others** searches Freesound; **Generate** uses ElevenLabs credits. Writing the script again keeps your
+  line changes, and lists any whose line is gone.
+- On the **Narrator** tab, keep the separate storyteller or pick the character who tells the story; narration then
+  uses that character's voice.
+- **Write all parts** writes every part's script in turn and leaves finished ones alone. A checklist shows each step
+  of the part being written, with its own progress bar.
+- Progress of a smaller job shows beside the item you started it from, and in a bar at the bottom of the window.
 - Cast edits can be undone. A character's voice is kept with the project; choosing one from the offered voices locks
   it, so nothing replaces it later.
 - **Find others** and **Choose voices** use the free Common Voice library (see the one-off setup below). **Design**

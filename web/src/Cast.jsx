@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { ACCENTS, Gender, Saved } from './fields.jsx'
+import { Progress, find } from './tasks.jsx'
 
 const FILTERS = { all: 'Everyone', main: 'Who matters', missing: 'Missing details', duplicate: 'Possible duplicates' }
 
-export default function Cast({ book, send, busy }) {
+export default function Cast({ book, send, busy, tasks }) {
   const [filter, setFilter] = useState('all')
   const [ticked, setTicked] = useState([])
   const [keep, setKeep] = useState('')
@@ -38,6 +39,7 @@ export default function Cast({ book, send, busy }) {
             <button disabled={busy || !book.can_undo} onClick={() => send('/cast-undo')}>Undo</button>
           </div>
         </div>
+        <Progress task={find(tasks, 'fill')} />
         <div className="row" role="group" aria-label="Show">
           {Object.entries(FILTERS).map(([key, label]) => (
             <button key={key} className={filter === key ? 'on' : ''} aria-pressed={filter === key}

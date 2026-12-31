@@ -25,6 +25,7 @@ from src.pipeline import read_text_file
 from src.studio import db
 from src.studio.dispatcher import Dispatcher, log_path
 from src.studio.run_job import ANALYSE_STEPS, ROOT, max_minutes_for
+from src.studio.script_api import router as script_routes
 from src.studio.setup_api import router as setup_routes
 
 MAX_TEXT_BYTES = 5_000_000
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Vox Classica Studio", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
 app.include_router(setup_routes)
+app.include_router(script_routes)
 
 
 @app.middleware("http")
@@ -197,8 +199,8 @@ def _summary(project: dict) -> dict:
 
 
 def _jobs(project_id: str) -> dict:
-    """The analysis job, which is the project's status, and the newest smaller job."""
-    return {"job": db.latest_job(project_id), "task": db.latest_job(project_id, analysis=False)}
+    """The analysis job, which is the project's status, and the smaller jobs still to be shown."""
+    return {"job": db.latest_job(project_id), "tasks": db.open_tasks(project_id)}
 
 
 @app.get("/api/projects")
@@ -279,6 +281,8 @@ def job_action(job_id: int, action: str):
         # a running job is asked to stop between items; one not started changes state at once
         target = "paused" if action == "pause" else "cancelled"
         waiting = ("queued", "waiting") if action == "pause" else ("queued", "waiting", "paused")
+        if action == "cancel" and db.get_job(job_id)["kind"] != "analyse":
+            waiting += ("failed",)                              # dismisses a failed smaller job
         changed = (db.update_job(job_id, only_in=waiting, state=target, request="") or
                    db.update_job(job_id, only_in=("running",), request=action))
     if not changed:
@@ -294,8 +298,9 @@ async def events(request: Request):
         while not await request.is_disconnected():
             jobs = {p["id"]: _jobs(p["id"]) for p in db.list_projects()}
             # a heartbeat alone is not news
-            seen = json.dumps({k: {kind: j and {f: j[f] for f in j if f not in ("heartbeat", "updated")}
-                                   for kind, j in v.items()} for k, v in jobs.items()}, sort_keys=True)
+            quietened = lambda j: j and {f: j[f] for f in j if f not in ("heartbeat", "updated")}
+            seen = json.dumps({k: [quietened(v["job"]), [quietened(t) for t in v["tasks"]]] for k, v in jobs.items()},
+                              sort_keys=True)
             if seen != last:
                 last, quiet = seen, time.time()
                 yield f"data: {json.dumps(jobs)}\n\n"

@@ -50,6 +50,8 @@ def init() -> None:
         con.executescript(_SCHEMA)
         if "payload" not in [r["name"] for r in con.execute("PRAGMA table_info(jobs)")]:
             con.execute("ALTER TABLE jobs ADD COLUMN payload TEXT NOT NULL DEFAULT '{}'")
+        if "steps" not in [r["name"] for r in con.execute("PRAGMA table_info(jobs)")]:
+            con.execute("ALTER TABLE jobs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]'")
 
 
 # ---- projects ----------------------------------------------------------- #
@@ -108,6 +110,22 @@ def latest_job(project_id: str, analysis: bool = True) -> dict | None:
         row = con.execute(f"SELECT * FROM jobs WHERE project_id=? AND kind {'=' if analysis else '!='} 'analyse' "
                           "ORDER BY id DESC LIMIT 1", (project_id,)).fetchone()
     return dict(row) if row else None
+
+
+def open_tasks(project_id: str) -> list[dict]:
+    """The smaller jobs still to be shown, oldest first: for each thing worked on, its newest job if that is still
+    going or has failed."""
+    with connect() as con:
+        rows = con.execute("SELECT * FROM jobs WHERE project_id=? AND kind != 'analyse' ORDER BY id DESC LIMIT 100",
+                           (project_id,)).fetchall()
+    seen, out = set(), []
+    for row in rows:
+        job = {**dict(row), "payload": json.loads(row["payload"]), "steps": json.loads(row["steps"])}
+        thing = (job["kind"], *(job["payload"].get(k) for k in ("tag", "term", "line_id", "target", "part")))
+        if thing not in seen and job["state"] in (*ACTIVE, "failed"):
+            out.append(job)
+        seen.add(thing)
+    return out[::-1]
 
 
 def active_kinds(project_id: str) -> set[str]:

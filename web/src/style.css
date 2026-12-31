@@ -62,5 +62,33 @@ input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 .offer { border-top: 1px solid var(--line); padding-top: 12px; }
 textarea { padding: 10px; border: 1px solid #b9c4c9; border-radius: 8px; font: inherit; color: inherit; resize: vertical; }
 audio { height: 36px; max-width: 100%; }
-.task { border-color: var(--accent); }
 .edit audio { width: 180px; }
+
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.progress progress { width: 160px; }
+.taskbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 8px 16px; background: #fff;
+  border-top: 1px solid #d5dde0; box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.08); }
+.taskbar .progress { max-width: 960px; margin: 0 auto; }
+main:has(.taskbar) { padding-bottom: 130px; }
+.checklist { list-style: none; margin: 8px 0; padding: 0; }
+.checklist li { display: grid; grid-template-columns: 20px minmax(180px, 1fr) 200px 80px; align-items: center; gap: 8px;
+  padding: 3px 0; }
+.checklist li.todo, .checklist li.skipped { color: var(--muted); }
+.checklist li.done > span:first-child { color: var(--accent); font-weight: 700; }
+.checklist li.running { font-weight: 600; }
+.checklist progress { width: 100%; }
+@media (max-width: 560px) { .checklist li { grid-template-columns: 20px 1fr 90px; } .checklist .note { display: none; } }
+.manuscript { gap: 2px; }
+.scene { margin: 12px 0 6px; padding: 8px 10px; background: #eef3f4; border-radius: 8px; }
+button.link { display: inline; min-height: 0; padding: 4px 0; border: 0; background: none; font: inherit; font-weight: 400;
+  text-align: left; cursor: pointer; }
+.line { padding: 2px 8px; border-radius: 8px; }
+.line.end { margin-bottom: 8px; }
+.line.open { background: #f4f6f7; }
+.line .words { display: block; width: 100%; }
+.narration { color: var(--muted); }
+button.cue { min-height: 0; margin: 2px 8px 2px 0; padding: 2px 10px; border-radius: 99px; background: #e3f0ef;
+  border-color: #c5dfdd; font-weight: 500; font-size: 12px; }
+.panel { padding: 8px 0; }
+label.inline { flex-direction: row; align-items: center; gap: 8px; }
+.line form input { flex: 1; min-width: 220px; }

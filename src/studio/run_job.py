@@ -39,11 +39,42 @@ def plain(message) -> str:
         return str(message)
 
 
+class Checklist:
+    """The activities of a job that has several, each with its own count, shown as a list that ticks off."""
+
+    def __init__(self, activities: list[tuple[str, str]], overall: dict | None = None):
+        """activities: [(label, pattern that its progress messages match)]. overall: a count kept above them."""
+        self.patterns = [p for _, p in activities]
+        self.items = [{"label": label, "state": "todo", "done": 0, "total": 0} for label, _ in activities]
+        self.overall = overall
+
+    def match(self, message: str) -> int | None:
+        return next((i for i, p in enumerate(self.patterns) if re.search(p, message)), None)
+
+    def at(self, index: int) -> None:
+        """Work has reached this activity: the ones before it are finished."""
+        for item in self.items[:index]:
+            if item["state"] != "skipped":
+                item["state"], item["done"] = "done", item["total"]
+        if index < len(self.items) and self.items[index]["state"] != "skipped":
+            self.items[index]["state"] = "running"
+
+    def count(self, index: int, done: int, total: int) -> None:
+        self.items[index]["done"], self.items[index]["total"] = int(done), int(total)
+
+    def skip(self, index: int, why: str) -> None:
+        self.items[index]["state"], self.items[index]["label"] = "skipped", f"{self.items[index]['label']}: {why}"
+
+    def rows(self) -> list[dict]:
+        return ([self.overall] if self.overall else []) + self.items
+
+
 class DbBar:
     """Stands in for a rich progress bar: what the pipeline would draw is written to the job's row."""
 
     def __init__(self, job_id: int):
         self.job_id, self.done, self.total = job_id, 0, 0
+        self.checklist: Checklist | None = None
         self.lock = threading.Lock()                # extractors report from several threads
 
     def add_task(self, description, total=None) -> int:
@@ -62,7 +93,16 @@ class DbBar:
             fields = {"done": int(self.done), "total": int(self.total)}
             if description is not None:
                 fields["message"] = re.sub(r"^Phase [\d.& ]+:\s*", "", plain(description))
+                at = self.checklist.match(fields["message"]) if self.checklist else None
+                if at is not None:
+                    self.checklist.at(at)
+                    self.checklist.count(at, self.done, self.total)
+                    fields["steps"] = json.dumps(self.checklist.rows())
             db.update_job(self.job_id, **fields)
+
+    def show(self) -> None:
+        with self.lock:
+            db.update_job(self.job_id, steps=json.dumps(self.checklist.rows()))
 
 
 def make_reporter(job_id: int):

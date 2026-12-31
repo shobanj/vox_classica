@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import Script from './Script.jsx'
 import Setup from './Setup.jsx'
 import Status from './Status.jsx'
 
-const TABS = { '': 'Analysis', cast: 'Cast', narrator: 'Narrator', voices: 'Voices', pronunciation: 'Pronunciation' }
+const TABS = { '': 'Analysis', cast: 'Cast', narrator: 'Narrator', voices: 'Voices', pronunciation: 'Pronunciation', script: 'Script and sounds' }
 
-export default function Project({ id, tab = '', jobs }) {
+export default function Project({ id, tab = '', part, jobs }) {
   const [project, setProject] = useState(null)
   const [error, setError] = useState('')
   const pushed = jobs?.[id]?.job
@@ -31,7 +32,7 @@ export default function Project({ id, tab = '', jobs }) {
   }
 
   const state = job?.state
-  const task = jobs?.[id]?.task ?? project.task
+  const tasks = jobs?.[id]?.tasks ?? project.tasks
   const setting = state === 'done' && tab in TABS && tab !== ''
   return (
     <>
@@ -53,7 +54,8 @@ export default function Project({ id, tab = '', jobs }) {
           ))}
         </nav>
       )}
-      {setting ? <Setup id={id} screen={tab} task={task} /> : (
+      {setting && tab === 'script' ? <Script id={id} number={Number(part) || 1} tasks={tasks} />
+        : setting ? <Setup id={id} screen={tab} tasks={tasks} /> : (
       <>
       <section className="card">
         <h2>Analysis</h2>
@@ -137,7 +139,8 @@ export default function Project({ id, tab = '', jobs }) {
           <p>{results.documents} letters, diaries and similar documents found. {results.words} words have a suggested
             pronunciation.</p>
           <p>Check the <a href={`#/project/${id}/cast`}>cast</a> next, then the narrator, voices and pronunciation.
-            Scripts and rendering are still done from the command line.</p>
+            Then write and check each part's <a href={`#/project/${id}/script/1`}>script and sounds</a>.
+            Rendering is still done from the command line.</p>
         </section>
       )}
       </>

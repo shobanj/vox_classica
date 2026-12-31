@@ -14,7 +14,7 @@ function App() {
     return () => removeEventListener('hashchange', onChange)
   }, [])
   const jobs = useJobs()
-  const [screen, id, tab] = route.split('/').filter(Boolean)
+  const [screen, id, tab, part] = route.split('/').filter(Boolean)
 
   return (
     <>
@@ -22,7 +22,7 @@ function App() {
         <a href="#/" className="brand">Vox Classica Studio</a>
       </header>
       <main>
-        {screen === 'new' ? <Upload /> : screen === 'project' ? <Project key={id} id={id} tab={tab} jobs={jobs} />
+        {screen === 'new' ? <Upload /> : screen === 'project' ? <Project key={id} id={id} tab={tab} part={part} jobs={jobs} />
           : <Projects jobs={jobs} />}
       </main>
     </>
