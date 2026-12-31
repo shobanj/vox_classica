@@ -226,6 +226,8 @@ def credits_left(key: str) -> Optional[int]:
 
 def design_needed(c: Character) -> bool:
     p = (c.base_voice_profile.reference_audio_path or "").replace("\\", "/")
+    if c.base_voice_profile.voice_locked and os.path.exists(p):
+        return False
     return not p.startswith(DESIGN_DIR) or not os.path.exists(p)
 
 
@@ -343,6 +345,37 @@ class VoiceDesigner:
             json.dump({"description": desc, "voice_id": chosen[1].get("generated_voice_id"), "seed": seed, "guidance": guidance,
                        "pitch": reason, "gender": vp.gender}, f, indent=2)
         return wav
+
+    def candidates(self, c: Character, description: str, folder: str,
+                   log: Optional[Callable[[str], None]] = None) -> list[tuple[str, str]]:
+        """Design from a given description and keep every candidate for a person to choose: [(wav, note)]."""
+        vp = c.base_voice_profile
+        seed = int.from_bytes(os.urandom(3), "big")             # a new voice each time it is asked for
+        try:
+            data = self._design(description[:900], seed, guidance_for(accent_strength(c)))
+        except RuntimeError as e:
+            soft = _soften(description[:900])
+            if ("blocked_generation" not in str(e) and "safety guidelines" not in str(e)) or soft == description[:900]:
+                raise
+            if log:
+                log("the description was blocked by ElevenLabs' safety filter; retrying with softer wording")
+            data = self._design(soft, seed, guidance_for(accent_strength(c)))
+        from src.audio.voice_matcher import clip_pitch_hz
+        sample = re.sub(r"\s+", " ", re.sub(r"\[[^\]]*\]", " ", data.get("text") or "")).strip()
+        os.makedirs(folder, exist_ok=True)
+        out = []
+        for i, preview in enumerate(data.get("previews", [])):
+            wav = os.path.join(folder, f"cand_{i}.wav")
+            self._to_wav(preview["audio_base_64"], wav)
+            with open(wav[:-4] + ".txt", "w", encoding="utf-8") as f:
+                f.write(sample)
+            hz = clip_pitch_hz(wav)
+            odd = hz > 0 and (hz < FEMALE_MIN_HZ if vp.gender == "female" else
+                              vp.gender == "male" and hz > MALE_MAX_HZ)
+            out.append((wav, f"{hz:.0f} Hz" + (f", unusual for a {vp.gender} voice" if odd else "")))
+        if not out:
+            raise RuntimeError("voice design returned no candidates")
+        return out
 
     def design_cast(self, characters: list[Character], log: Optional[Callable[[str], None]] = None,
                     story_text: str = "", model_name: str = "",

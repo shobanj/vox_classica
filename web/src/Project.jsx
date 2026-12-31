@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import Setup from './Setup.jsx'
 import Status from './Status.jsx'
 
-export default function Project({ id, jobs }) {
+const TABS = { '': 'Analysis', cast: 'Cast', narrator: 'Narrator', voices: 'Voices', pronunciation: 'Pronunciation' }
+
+export default function Project({ id, tab = '', jobs }) {
   const [project, setProject] = useState(null)
   const [error, setError] = useState('')
-  const pushed = jobs?.[id]
+  const pushed = jobs?.[id]?.job
   // results change when a step ends, so read the project again then
   const when = `${pushed?.id}:${pushed?.state}:${pushed?.step_index}`
 
@@ -28,6 +31,8 @@ export default function Project({ id, jobs }) {
   }
 
   const state = job?.state
+  const task = jobs?.[id]?.task ?? project.task
+  const setting = state === 'done' && tab in TABS && tab !== ''
   return (
     <>
       <div className="head">
@@ -39,6 +44,17 @@ export default function Project({ id, jobs }) {
       </div>
       {error && <p className="error" role="alert">{error}</p>}
 
+      {state === 'done' && (
+        <nav className="tabs">
+          {Object.entries(TABS).map(([key, label]) => (
+            <a key={key} href={`#/project/${id}${key && `/${key}`}`} aria-current={(setting ? tab : '') === key ? 'page' : undefined}>
+              {label}
+            </a>
+          ))}
+        </nav>
+      )}
+      {setting ? <Setup id={id} screen={tab} task={task} /> : (
+      <>
       <section className="card">
         <h2>Analysis</h2>
         <ol className="steps">
@@ -120,8 +136,11 @@ export default function Project({ id, jobs }) {
         <section className="card">
           <p>{results.documents} letters, diaries and similar documents found. {results.words} words have a suggested
             pronunciation.</p>
-          <p>Editing the cast, voices and pronunciations here is the next stage of the web interface.</p>
+          <p>Check the <a href={`#/project/${id}/cast`}>cast</a> next, then the narrator, voices and pronunciation.
+            Scripts and rendering are still done from the command line.</p>
         </section>
+      )}
+      </>
       )}
     </>
   )

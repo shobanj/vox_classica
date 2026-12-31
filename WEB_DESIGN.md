@@ -1,6 +1,6 @@
 # Vox Classica Studio: web interface design
 
-Status: 2026-12-31. Stages 1 and 2 (section 9) are built; stages 3 to 5 are not.
+Status: 2026-12-31. Stages 1 to 3 (section 9) are built; stages 4 and 5 are not.
 Mockup: https://claude.ai/artifact/Rdjzz6M3Lzi91KXPtAmXHC (private; sample data, most buttons do nothing)
 
 ## 1. Goal and scope
@@ -221,6 +221,11 @@ Stage 2 notes: the queue is a thread in the server that starts one process per j
 files are under `data/studio/<id>/`, chosen with `STUDIO_DATA` (`src/paths.py`). Analysis does not choose voices;
 that is stage 3, which must also keep voice file paths valid when a project is duplicated. Analysis suggests
 pronunciations from the whole text, before any script exists.
+
+Stage 3 notes: the screens edit the project's own files (`src/studio/book.py`); slower actions are jobs
+(`src/studio/tasks.py`). A voice the user chooses is marked `voice_locked`. Cast history gives undo. Not built from
+section 2: flagging probable false matches, and showing which values the user changed
+(the cast as analysed is kept beside the edited one, for that).
 
 Stage 1 carries the most risk and pays off for the command line too.
 

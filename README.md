@@ -37,8 +37,14 @@ Short stories (a few thousand words) are the intended size.
 
 ## Web interface
 
-So far it covers uploading a story and analysing it: parts, cast, narrator, document readers and suggested
-pronunciations, with progress, pause and stop. Editing and rendering are still done from the command line.
+It covers setting up a book: upload and analysis (with progress, pause and stop), then tabs to edit the cast, the
+narrator and who reads each document, to choose or design voices, and to check pronunciations. Scripts, sounds and
+rendering are still done from the command line.
+
+- Cast edits can be undone. A character's voice is kept with the project; choosing one from the offered voices locks
+  it, so nothing replaces it later.
+- **Find others** and **Choose voices** use the free Common Voice library (see the one-off setup below). **Design**
+  uses ElevenLabs credits. **Record**, on the pronunciation tab, uses Fish Audio.
 
 ```powershell
 npm --prefix web install

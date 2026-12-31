@@ -238,6 +238,8 @@ class VoiceMatcher:
         shared = [c for c in ordered if c.base_voice_profile.same_voice_as in by_tag
                   and c.base_voice_profile.same_voice_as != c.tag]
         ordered = [c for c in ordered if c not in shared]      # these copy another character's voice afterwards
+        ordered = [c for c in ordered if not (c.base_voice_profile.voice_locked and
+                                              os.path.exists(c.base_voice_profile.reference_audio_path or ""))]
         for c in ordered:
             vp = c.base_voice_profile
             gender = vp.gender

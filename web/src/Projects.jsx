@@ -34,7 +34,7 @@ export default function Projects({ jobs }) {
       {projects && !projects.length && <p>No projects yet. Start one with a story in a .txt file.</p>}
       <div className="cards">
         {(projects || []).map((p) => {
-          const job = jobs?.[p.id] ?? p.job
+          const job = jobs?.[p.id]?.job ?? p.job
           return (
             <section className="card" key={p.id}>
               <div className="between">

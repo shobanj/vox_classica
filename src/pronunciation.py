@@ -77,8 +77,9 @@ def status_line(table: dict) -> str:
     approved = sum(1 for e in table.values() if e.get("status") == "approved")
     stale = [t for t, e in table.items() if e.get("status") == "approved" and e.get("respelling") != e.get("auditioned")]
     s = f"{approved}/{len(table)} approved"
-    if len(table) - approved:
-        s += f", {len(table) - approved} waiting for review"
+    waiting = sum(1 for e in table.values() if e.get("status") not in ("approved", "rejected"))
+    if waiting:
+        s += f", {waiting} waiting for review"
     if stale:
         s += f"; changed since last audition: {', '.join(stale[:6])}"
     return s

@@ -177,8 +177,15 @@ def main(job_id: int) -> None:
     from src.llm import DailyLimitReached
     from src.pipeline import Cancelled
     try:
-        analyse(build_job(project, job_id), project, job_id)
-        db.update_job(job_id, state="done", step_index=len(ANALYSE_STEPS), message="", request="", error="")
+        job = build_job(project, job_id)
+        if job_row["kind"] == "analyse":
+            analyse(job, project, job_id)
+            db.update_job(job_id, step_index=len(ANALYSE_STEPS))
+        else:
+            from src.studio import tasks
+            from src.studio.book import Book
+            tasks.KINDS[job_row["kind"]](job, Book(project), json.loads(job_row["payload"]), job_id)
+        db.update_job(job_id, state="done", message="", request="", error="")
     except Cancelled:
         paused = db.get_job(job_id)["request"] == "pause"
         db.update_job(job_id, state="paused" if paused else "cancelled", request="")

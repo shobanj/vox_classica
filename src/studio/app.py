@@ -3,6 +3,7 @@ The HTTP API, and the built React screens (web/dist). Single user, no login: it 
 refuses requests made for another host name or from another website's page.
 """
 import asyncio
+import glob
 import json
 import math
 import os
@@ -24,6 +25,7 @@ from src.pipeline import read_text_file
 from src.studio import db
 from src.studio.dispatcher import Dispatcher, log_path
 from src.studio.run_job import ANALYSE_STEPS, ROOT, max_minutes_for
+from src.studio.setup_api import router as setup_routes
 
 MAX_TEXT_BYTES = 5_000_000
 MAX_COVER_BYTES = 10_000_000
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Vox Classica Studio", lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
+app.include_router(setup_routes)
 
 
 @app.middleware("http")
@@ -190,7 +193,12 @@ def _results(project: dict) -> dict:
 
 def _summary(project: dict) -> dict:
     return {"id": project["id"], "title": project["title"], "author": project["author"],
-            "updated": project["updated"], "job": db.latest_job(project["id"])}
+            "updated": project["updated"], **_jobs(project["id"])}
+
+
+def _jobs(project_id: str) -> dict:
+    """The analysis job, which is the project's status, and the newest smaller job."""
+    return {"job": db.latest_job(project_id), "task": db.latest_job(project_id, analysis=False)}
 
 
 @app.get("/api/projects")
@@ -210,8 +218,7 @@ def project(project_id: str):
 
 
 def _not_busy(project_id: str) -> None:
-    job = db.latest_job(project_id)
-    if job and job["state"] == "running":
+    if any(j["project_id"] == project_id for j in db.jobs_in("running")):
         raise HTTPException(409, "Stop the running job first.")
 
 
@@ -230,10 +237,16 @@ def duplicate(project_id: str):
         settings["cover"] = settings["cover"].replace(old, new)
     with open(f"{new}/project.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(settings, f, allow_unicode=True, sort_keys=False)
+    for path in glob.glob(f"{new}/profiles/*") + glob.glob(f"{new}/history/*"):
+        with open(path, encoding="utf-8") as f:
+            content = f.read()
+        if f"{old}/" in content:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content.replace(f"{old}/", f"{new}/"))
     db.add_project(copy_id, title, source["author"], source["slug"], {**source["settings"], **settings})
     last = db.latest_job(project_id)
     if last:                                     # a finished analysis is copied too; an unfinished one is paused
-        job_id = db.add_job(copy_id, last["kind"], "done" if last["state"] == "done" else "paused")
+        job_id = db.add_job(copy_id, "analyse", "done" if last["state"] == "done" else "paused")
         db.update_job(job_id, step=last["step"], step_index=last["step_index"])
     return {"id": copy_id}
 
@@ -279,10 +292,10 @@ async def events(request: Request):
     async def stream():
         last, quiet = None, time.time()
         while not await request.is_disconnected():
-            jobs = {p["id"]: db.latest_job(p["id"]) for p in db.list_projects()}
+            jobs = {p["id"]: _jobs(p["id"]) for p in db.list_projects()}
             # a heartbeat alone is not news
-            seen = json.dumps({k: v and {f: v[f] for f in v if f not in ("heartbeat", "updated")}
-                               for k, v in jobs.items()}, sort_keys=True)
+            seen = json.dumps({k: {kind: j and {f: j[f] for f in j if f not in ("heartbeat", "updated")}
+                                   for kind, j in v.items()} for k, v in jobs.items()}, sort_keys=True)
             if seen != last:
                 last, quiet = seen, time.time()
                 yield f"data: {json.dumps(jobs)}\n\n"

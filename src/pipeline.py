@@ -636,7 +636,9 @@ def _assign_voices(job: Job, nodes: list, everyone: list, cast: list) -> None:
 
         def needs_voice(c):
             p = (c.base_voice_profile.reference_audio_path or "").replace("\\", "/")
-            return not p.startswith("data/voices/") or not os.path.exists(p) or clip_level_dbfs(p) < MIN_LEVEL_DBFS
+            if c.base_voice_profile.voice_locked and os.path.exists(p):
+                return False
+            return not p.startswith(("data/voices/", f"{DATA}/voices/")) or not os.path.exists(p) or clip_level_dbfs(p) < MIN_LEVEL_DBFS
 
         if args.force or any(needs_voice(c) for c in cast):
             try:

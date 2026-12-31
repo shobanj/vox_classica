@@ -48,6 +48,8 @@ def init() -> None:
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(_SCHEMA)
+        if "payload" not in [r["name"] for r in con.execute("PRAGMA table_info(jobs)")]:
+            con.execute("ALTER TABLE jobs ADD COLUMN payload TEXT NOT NULL DEFAULT '{}'")
 
 
 # ---- projects ----------------------------------------------------------- #
@@ -85,11 +87,11 @@ def delete_project(project_id: str) -> None:
 
 
 # ---- jobs --------------------------------------------------------------- #
-def add_job(project_id: str, kind: str, state: str = "queued") -> int:
+def add_job(project_id: str, kind: str, state: str = "queued", payload: dict | None = None) -> int:
     now = time.time()
     with connect() as con:
-        cur = con.execute("INSERT INTO jobs (project_id, kind, state, created, updated) VALUES (?,?,?,?,?)",
-                          (project_id, kind, state, now, now))
+        cur = con.execute("INSERT INTO jobs (project_id, kind, state, payload, created, updated) VALUES (?,?,?,?,?,?)",
+                          (project_id, kind, state, json.dumps(payload or {}), now, now))
         con.execute("UPDATE projects SET updated=? WHERE id=?", (now, project_id))
         return cur.lastrowid
 
@@ -100,10 +102,20 @@ def get_job(job_id: int) -> dict | None:
     return dict(row) if row else None
 
 
-def latest_job(project_id: str) -> dict | None:
+def latest_job(project_id: str, analysis: bool = True) -> dict | None:
+    """The newest analysis job; with analysis=False, the newest of the smaller setup jobs."""
     with connect() as con:
-        row = con.execute("SELECT * FROM jobs WHERE project_id=? ORDER BY id DESC LIMIT 1", (project_id,)).fetchone()
+        row = con.execute(f"SELECT * FROM jobs WHERE project_id=? AND kind {'=' if analysis else '!='} 'analyse' "
+                          "ORDER BY id DESC LIMIT 1", (project_id,)).fetchone()
     return dict(row) if row else None
+
+
+def active_kinds(project_id: str) -> set[str]:
+    marks = ",".join("?" * len(ACTIVE))
+    with connect() as con:
+        rows = con.execute(f"SELECT kind FROM jobs WHERE project_id=? AND state IN ({marks})",
+                           (project_id, *ACTIVE)).fetchall()
+    return {r["kind"] for r in rows}
 
 
 def jobs_in(*states: str) -> list[dict]:

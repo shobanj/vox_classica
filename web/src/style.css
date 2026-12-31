@@ -3,7 +3,7 @@
 body { margin: 0; background: #f4f6f7; color: var(--ink); font: 15px/1.5 Inter, "Segoe UI", sans-serif; }
 header { background: #fff; border-bottom: 1px solid var(--line); padding: 14px 24px; }
 .brand { font-weight: 700; color: var(--accent); text-decoration: none; }
-main { max-width: 960px; margin: 0 auto; padding: 24px; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px; }
 h1 { margin: 0; font-size: 26px; }
 h2 { margin: 0; font-size: 17px; }
 p { margin: 0; color: var(--muted); }
@@ -42,6 +42,25 @@ progress { width: 100%; accent-color: var(--accent); }
 .scroll { overflow: auto; }
 .short { max-height: 260px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: 7px 10px; border-bottom: 1px solid #e6ebed; text-align: left; vertical-align: top; }
+th, td { padding: 7px 6px; border-bottom: 1px solid #e6ebed; text-align: left; vertical-align: top; }
 th { color: var(--muted); font-size: 12px; }
 pre { max-height: 300px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; }
+.tabs a[aria-current="page"] { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); }
+button.on { background: #e3f0ef; border-color: var(--accent); color: #0b4a50; }
+.edit input:not([type="checkbox"]):not([type="range"]), .edit select { width: 100%; min-width: 90px; min-height: 36px; }
+.edit input.wide:not([type="checkbox"]):not([type="range"]) { min-width: 135px; }
+.edit input.small:not([type="checkbox"]):not([type="range"]) { min-width: 56px; width: 64px; }
+.edit td .row { flex-wrap: nowrap; }
+input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
+.switch { flex-direction: row; align-items: center; gap: 10px; font-size: 14px; }
+.merge { align-items: flex-end; }
+.middle { align-items: center; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.offer { border-top: 1px solid var(--line); padding-top: 12px; }
+textarea { padding: 10px; border: 1px solid #b9c4c9; border-radius: 8px; font: inherit; color: inherit; resize: vertical; }
+audio { height: 36px; max-width: 100%; }
+.task { border-color: var(--accent); }
+.edit audio { width: 180px; }

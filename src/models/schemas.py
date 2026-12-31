@@ -62,6 +62,7 @@ class VoiceProfile(BaseModel):
     age_estimate: int = 0        # best estimate of the age in years (0 = unknown)
     age_basis: str = ""          # what the estimate rests on, e.g. "says she is 79"
     relationships: str = ""      # e.g. "mother of Sudhakar; grandmother of Abinaya"
+    voice_locked: bool = False   # keep this voice: nothing picks or designs another
     inferred: str = ""           # fields filled by inference rather than stated in the text, and why
 
 
