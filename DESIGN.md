@@ -27,7 +27,7 @@ For setup and usage see [README.md](README.md).
 ```
 
 Each phase reads the previous phase's file and writes its own. All intermediate data is plain JSON/JSONL, so any step
-can be inspected or edited by hand. A phase is skipped when its output is newer than its input; `--force` redoes
+can be inspected or edited by hand. A phase is skipped when its inputs are unchanged (content hashes in `data/state/`); `--force` redoes
 everything. Analysis phases call an LLM through LiteLLM (any provider); audio phases call the speech and sound services.
 
 ## Phases
@@ -219,7 +219,7 @@ data/
   scenes/       scene sheet: scenes, ambience phrases, effects, chosen files (JSON)
   sounds/       downloaded and generated ambience and effects; index.json; credits.json
   voices/       voices.db (Common Voice index), cached reference clips, designed voices
-  output/       final audio, and per-line caches under cache/<story>/<engine>/
+  output/       final audio, and one clip per spoken line under cache/clips/<engine>/
   auditions/    samples from the audition and preview scripts
 ```
 
@@ -240,12 +240,17 @@ data/
   "none of these" is better than a bad match.
 - **Credits are guarded.** Designed voices and generated sounds are cached, generation is capped per run, and a rerun
   never repeats a paid call that is already cached.
-- **Skip on freshness.** Every phase checks file timestamps, so reruns are cheap.
+- **Skip on unchanged inputs.** Each step records a hash of what it was built from (`src/stamps.py`). Output made
+  before those records existed is trusted by the old file-date rule once, then recorded.
+- **Steps are callable.** `src/pipeline.py` holds the steps, with progress and cancellation through a `Reporter`;
+  `vox_classica.py` is only the command line.
+- **Lines have permanent ids.** `line_id` anchors scene boundaries and sound effects, so inserting or moving lines
+  does not shift them (`src/lines.py`).
 
 ## Extending
 
 - **A new speech engine:** subclass `BaseTTSDriver` in `src/audio/tts_driver.py` (`assign_cast_voices`/`resolve_voice`
-  and `synthesize`), then add it to the engine selection in `vox_classica.py`. If it should honour pacing, give the
+  and `synthesize`), then add it to the engine selection in `src/pipeline.py`. If it should honour pacing, give the
   driver a `speed` attribute.
 - **A new voice source:** produce a reference clip and transcript per character, set `reference_audio_path` and
   `seed_dialogue` on its `VoiceProfile` (see `VoiceDesigner.design_cast` for the pattern), and add a `--voices` choice.

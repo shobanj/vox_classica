@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 class ScriptNode(BaseModel):
     """A single tagged segment of the story script — either narration or dialogue."""
     node_index: int
+    line_id: str = ""                         # permanent id (node_index is only the current position)
     speaker_tag: str                          # CHARACTER_1, NARRATOR, etc.
     speaker_name: str                         # Canonical name for display / TTS lookup
     node_type: Literal["narration", "dialogue"]

@@ -4,7 +4,6 @@
     uv run python scripts/preview_soundscape.py the_retreat --nodes 0-31
 """
 import argparse
-import glob
 import json
 import os
 import sys
@@ -20,8 +19,9 @@ from pydub import AudioSegment
 
 pydub.AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 
+from src import lines
+from src.audio import clips
 from src.audio.soundscape import assemble
-from src.models.schemas import ScriptNode
 
 ap = argparse.ArgumentParser()
 ap.add_argument("story")
@@ -29,21 +29,21 @@ ap.add_argument("--nodes", default="0-31", help="node range, e.g. 0-31")
 args = ap.parse_args()
 lo, hi = (int(x) for x in args.nodes.split("-"))
 
-with open(f"data/scripts/{args.story}.jsonl", encoding="utf-8") as f:
-    all_nodes = [ScriptNode(**json.loads(line)) for line in f if line.strip()]
+all_nodes = lines.load_script(f"data/scripts/{args.story}.jsonl")
 nodes = [n for n in all_nodes if lo <= n.node_index <= hi]
-with open(f"data/scenes/{args.story}.json", encoding="utf-8") as f:
-    sheet = json.load(f)
+sheet = lines.load_sheet(f"data/scenes/{args.story}.json", all_nodes)
 from src.audio.staging import assign_positions
 assign_positions(sheet, all_nodes)            # in memory only; the pipeline saves them into the sheet
 
+index = clips.index_path("data/output", args.story, "fish")      # written by each render
+by_line = json.load(open(index, encoding="utf-8")) if os.path.exists(index) else {}
+
 loaded = []
 for n in nodes:
-    files = sorted(glob.glob(f"data/output/cache/{args.story}/fish/node_{n.node_index:04d}_*.wav"),
-                   key=os.path.getmtime)
-    if not files:
+    path = by_line.get(n.line_id)
+    if not path or not os.path.exists(path):
         continue
-    clip = AudioSegment.from_file(files[-1])
+    clip = AudioSegment.from_file(path)
     if clip.dBFS != float("-inf"):
         clip = clip.apply_gain(-20.0 - clip.dBFS)        # stand-in for the stitcher's per-speaker levelling
     loaded.append((n, clip))

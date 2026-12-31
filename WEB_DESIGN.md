@@ -1,6 +1,6 @@
 # Vox Classica Studio: web interface design
 
-Status: proposal, 2026-12-31. Nothing here is built yet.
+Status: proposal, 2026-12-31. Stage 1 (section 9) is built; the web interface is not.
 Mockup: https://claude.ai/artifact/Rdjzz6M3Lzi91KXPtAmXHC (private; sample data, most buttons do nothing)
 
 ## 1. Goal and scope
@@ -203,6 +203,9 @@ GET             /jobs     POST /jobs/{id}/pause|resume|cancel     GET /events
 
 Already present and reusable: part splitting, cast discovery and profiling, narrator detection, pronunciation
 proposals, scene sheet and sound library, stitcher, mastering, project settings (`src/config.py`).
+
+Stage 1 did items 1 to 4. One limit remains for stage 2: several settings are read when a module is imported, so
+the worker must run each project's job in its own process.
 
 ## 9. Build order
 

@@ -1,5 +1,4 @@
 import dataclasses
-import hashlib
 import os
 import subprocess
 from typing import Optional, Callable
@@ -16,6 +15,7 @@ pydub.AudioSegment.converter = imageio_ffmpeg.get_ffmpeg_exe()
 from src.models.schemas import ScriptNode, Character
 from src.audio.tts_driver import BaseTTSDriver, VoiceSettings
 from src.audio.pacing import line_speed
+from src.audio import clips
 from src.extractors.script_enricher import polish
 from src import pronunciation
 from src.extractors.script_enricher import ENRICH_NARRATION
@@ -69,7 +69,64 @@ class AudioStitcher:
 
         return resolved
 
-    TARGET_DBFS = -20.0       # speech level every voice is brought to (RMS dBFS)
+    def engine_slug(self) -> str:
+        name = self.tts_driver.__class__.__name__
+        return "fish" if "FishAudio" in name else "elevenlabs" if "ElevenLabs" in name else "edge"
+
+    def line_clip(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = "data/output",
+                  force: bool = False, before: Optional[Callable[[], None]] = None) -> tuple[str, bool]:
+        """
+        The audio of one line: made now, or reused if a line with the same words, voice and settings exists.
+        Returns (path, True if it was picked up from a clip saved under an old name).
+        """
+        # A line with no letters or digits (a "* * * * *" section break) has nothing to say: it becomes a silence
+        if not any(ch.isalnum() for ch in node.text):
+            return self._silence(output_dir), False
+
+        # Resolve the speaker's voice; an unknown tag is read by the narrator
+        _, settings = voice_map.get(node.speaker_tag) or voice_map.get("NARRATOR")
+        is_narration = node.node_type == "narration"
+        # narration carries a mood tag only where the narrator was directed to feel something (selective mode);
+        # with ENRICH_NARRATION=off it is read plain at a steady pace, even if an older script has tags
+        directed = (not is_narration) or (ENRICH_NARRATION and node.tts_text and node.tts_text != node.text)
+        text_for_tts = node.tts_text if (directed and node.tts_text) else node.text
+        # Pace follows the line's emotion (sad/tender slower, angry/excited faster)
+        if getattr(self.tts_driver, "speed", None):
+            line_spd = line_speed(node.tts_text, node.emotion) if directed else line_speed(None, None)
+            settings = dataclasses.replace(settings, speed=line_spd)
+        text_for_tts = polish(text_for_tts)                           # at most two cues in a row; laughs/scoffs mid-line
+        text_for_tts = pronunciation.apply(text_for_tts, respell)     # approved respellings only
+        sampling = getattr(self.tts_driver, "_sampling", lambda: {})()
+        model = getattr(self.tts_driver, "model", "") or ""
+
+        engine = self.engine_slug()
+        path = clips.path_for(output_dir, engine, clips.key(engine, text_for_tts, settings, model, sampling))
+        if not force:
+            if os.path.exists(path) and os.path.getsize(path):
+                return path, False
+            if clips.adopt(path, output_dir, engine, node.speaker_tag, text_for_tts, settings, self.tts_driver,
+                           sampling):
+                return path, True
+        if before:
+            before()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        partial = path[:-4] + ".part.wav"                             # a stopped run must not leave half a clip
+        if os.path.exists(partial):
+            os.remove(partial)
+        self.tts_driver.synthesize(text_for_tts, settings, partial)
+        os.replace(partial, path)
+        return path, False
+
+    BREAK_SILENCE_MS = 1000   # on top of the usual pause after the line
+
+    def _silence(self, output_dir: str) -> str:
+        path = os.path.join(output_dir, "cache", "clips", f"silence_{self.BREAK_SILENCE_MS}.wav")
+        if not os.path.exists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            AudioSegment.silent(self.BREAK_SILENCE_MS, frame_rate=44100).export(path, format="wav")
+        return path
+
+    TARGET_DBFS = -20.0      # speech level every voice is brought to (RMS dBFS)
     MAX_SPEAKER_GAIN_DB = 15.0
     MAX_NODE_TRIM_DB = 4.0
 
@@ -121,6 +178,7 @@ class AudioStitcher:
         sheet: Optional[dict] = None,
         pronunciation_story: Optional[str] = None,       # the book's table when story_name is one part of it
         metadata: Optional[dict] = None,                  # title, album, author, part, parts, cover, comment (MP3 tags)
+        check_cancel: Optional[Callable[[], None]] = None,  # raises to stop between lines
     ) -> tuple[str, str]:
         """
         Synthesizes all nodes (with per-node caching) and stitches them with
@@ -128,62 +186,33 @@ class AudioStitcher:
         Returns (wav_output_path, mp3_output_path).
         """
         os.makedirs(output_dir, exist_ok=True)
-        name = self.tts_driver.__class__.__name__
-        driver_slug = "fish" if "FishAudio" in name else "elevenlabs" if "ElevenLabs" in name else "edge"
-        cache_dir = os.path.join(output_dir, "cache", story_name, driver_slug)
-        os.makedirs(cache_dir, exist_ok=True)
-
+        engine = self.engine_slug()
         voice_map = self._resolve_character_voices(characters)
         total_nodes = len(script_nodes)
         respell = pronunciation.active(pronunciation.load(pronunciation_story or story_name))
 
         clip_paths: list[str] = []
+        by_line: dict[str, str] = {}
+        reused_old = 0
 
-        # 1. Synthesize each node with cache check
+        # 1. Synthesize each line with a cache check
         for idx, node in enumerate(script_nodes):
-            # Resolve speaker voice once; include speaker tag and last 8 chars of voice name/hash in filename
-            # so cache is automatically busted whenever the voice assignment changes
-            char_tuple = voice_map.get(node.speaker_tag) or voice_map.get("NARRATOR")
-            _, settings = char_tuple
-            clean_hash = settings.voice_name[-8:] if len(settings.voice_name) >= 8 else settings.voice_name
-            voice_slug = f"{node.speaker_tag.lower()}_{clean_hash}"
-            # Pace follows the line's emotion (sad/tender slower, angry/excited faster); per-line speed and the
-            # directed text are part of the cache key so a retagged or re-paced line is never served stale
-            base_speed = getattr(self.tts_driver, "speed", None)
-            is_narration = node.node_type == "narration"
-            # narration carries a mood tag only where the narrator was directed to feel something (selective mode);
-            # with ENRICH_NARRATION=off it is read plain at a steady pace, even if an older script has tags
-            directed = (not is_narration) or (ENRICH_NARRATION and node.tts_text and node.tts_text != node.text)
-            text_for_tts = node.tts_text if (directed and node.tts_text) else node.text
-            if base_speed:
-                line_spd = line_speed(node.tts_text, node.emotion) if directed else line_speed(None, None)
-                settings = dataclasses.replace(settings, speed=line_spd)
-                speed_slug = f"_s{int(round(line_spd * 100))}"
-            else:
-                speed_slug = ""
-            text_for_tts = polish(text_for_tts)                           # at most two cues in a row; laughs/scoffs mid-line
-            text_for_tts = pronunciation.apply(text_for_tts, respell)     # approved respellings only
-            sampling = getattr(self.tts_driver, "_sampling", lambda: {})()
-            model_slug = getattr(self.tts_driver, "model", "") or ""
-            if model_slug and hasattr(self.tts_driver, "_sampling"):      # another model is another voice: never reuse its clips
-                speed_slug += "_m" + hashlib.md5(model_slug.encode()).hexdigest()[:4]
-            if sampling:                                                  # a different temperature is a different take
-                speed_slug += "_t" + "".join(f"{int(round(v * 100))}" for v in sampling.values())
-            text_slug = hashlib.md5(text_for_tts.encode("utf-8")).hexdigest()[:6]
-            node_wav_path = os.path.join(
-                cache_dir, f"node_{node.node_index:04d}_{voice_slug}{speed_slug}_{text_slug}.wav")
-
-            if force or not os.path.exists(node_wav_path) or os.path.getsize(node_wav_path) == 0:
+            def announce(node=node, idx=idx):
                 if progress_callback:
-                    progress_callback(
-                        f"Synthesizing {idx + 1}/{total_nodes} ({node.speaker_name})...",
-                        idx + 1,
-                        total_nodes,
-                    )
-                text_to_synthesize = text_for_tts
-                self.tts_driver.synthesize(text_to_synthesize, settings, node_wav_path)
+                    progress_callback(f"Synthesizing {idx + 1}/{total_nodes} ({node.speaker_name})...",
+                                      idx + 1, total_nodes)
 
-            clip_paths.append(node_wav_path)
+            if check_cancel:
+                check_cancel()                                            # between lines: finished clips are kept
+            path, adopted = self.line_clip(node, voice_map, respell, output_dir, force=force, before=announce)
+            reused_old += adopted
+            clip_paths.append(path)
+            if node.line_id:
+                by_line[node.line_id] = path
+
+        clips.write_index(output_dir, story_name, engine, by_line)
+        if reused_old:
+            console.print(f"  [dim]{reused_old} clip(s) from an earlier run reused[/dim]")
 
         if progress_callback:
             progress_callback("Stitching audio nodes with structural pauses...", total_nodes, total_nodes)

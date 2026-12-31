@@ -183,18 +183,20 @@ uv run python scripts/preview_soundscape.py my_story --nodes 0-30   # mix a slic
 ```
 uv run vox_classica.py STORY [--tts {edge-tts,fish-audio,elevenlabs}]
                              [--voices {commonvoice,parler,elevenlabs}]
-                             [--no-sounds] [--rescene] [--force]
+                             [--no-sounds] [--rescene] [--rescript] [--force]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--no-sounds` | Skip scenes, ambience and effects |
 | `--rescene` | Rebuild the scene sheet, overwriting hand edits |
+| `--rescript` | Write the part's script again, replacing hand edits to it |
 | `--force` | Redo every phase and ignore caches (repeats LLM calls and re-matches voices) |
 
-Every phase writes its output to `data/` and is skipped next time if its output is newer than its input, so a rerun
-only redoes what changed. Rendered lines are cached per voice, speed and text, so re-running after a small edit
-re-synthesises only the lines that changed.
+Every phase writes its output to `data/` and is skipped next time if its inputs are unchanged. Inputs are compared by
+content (recorded in `data/state/`), not by file date. A script is written again only when the story text changes, or
+with `--rescript`; changing the cast or a voice keeps it. Each spoken line is cached in `data/output/cache/clips/`,
+named by its words, voice and settings, so editing or inserting a line voices only that line.
 
 ## Character ages and profiles
 
