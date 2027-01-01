@@ -303,6 +303,22 @@ class Book:
             return ""
         return path if path.startswith((self.folder + "/", "data/voices/")) else ""
 
+    def wanting_design(self, cast: list, counts: dict, main: int) -> list:
+        """Those who matter and have neither a designed voice nor one the user locked."""
+        def settled(c):
+            path = self.voice_file(c)
+            return bool(path) and (c.base_voice_profile.voice_locked or "/voices/designed/" in path)
+
+        by_tag = {c.tag: c for c in cast}
+        wanted = []
+        for c in cast:
+            if not (c.tag == "NARRATOR" or c.is_narrator or counts.get(c.tag, 0) >= main) or settled(c):
+                continue
+            c = by_tag.get(c.base_voice_profile.same_voice_as, c)     # a shared voice is designed once, for its owner
+            if c not in wanted and not settled(c):
+                wanted.append(c)
+        return wanted
+
     def pending_dir(self, tag: str) -> str:
         return self.path("voices", "pending", tag.lower())
 

@@ -72,6 +72,36 @@ def match(job, book: Book, payload: dict, job_id: int) -> None:
     book.save_cast(cast)
 
 
+def design_all(job, book: Book, payload: dict, job_id: int) -> None:
+    """Design an ElevenLabs voice for everyone who matters and has no designed or locked one."""
+    from src.audio.voice_designer import VoiceDesigner
+    from src.extractors import profile_filler
+    _step(job, job_id, "Designing voices")
+    cast = book.cast()
+    want = book.wanting_design(cast, book.mentions(cast), MAIN_MENTIONS)
+    if not want:
+        return
+    if profile_filler.needs_filling(want):          # a voice designed for the wrong gender or age is money wasted
+        with job.report.task("Inferring unstated gender, age and accent...") as (bar, task):
+            if profile_filler.fill(want, [], job.model, book.text()[:1800], title=book.project["title"],
+                                   log=job.report.log, progress=job.report.updater(bar, task)):
+                book.save_cast(cast)
+    batch = [c.model_copy(deep=True) for c in want]
+    for c in batch:
+        c.base_voice_profile.same_voice_as = ""
+    with job.report.task("Designing voices...") as (bar, task):
+        VoiceDesigner(book.slug, reuse_existing=True).design_cast(
+            batch, log=job.report.log, story_text=book.text(), model_name=job.model,
+            progress=job.report.updater(bar, task, "Designing voices: "))
+    by_tag = {c.tag: c for c in cast}
+    for made in batch:
+        owner = by_tag[made.tag]
+        for x in [owner] + [x for x in cast if x.base_voice_profile.same_voice_as == owner.tag and x is not owner]:
+            x.base_voice_profile.reference_audio_path = made.base_voice_profile.reference_audio_path
+            x.base_voice_profile.seed_dialogue = made.base_voice_profile.seed_dialogue
+    book.save_cast(cast)
+
+
 def another(job, book: Book, payload: dict, job_id: int) -> None:
     """Offer three other library voices for one character."""
     from src.audio.voice_matcher import VoiceMatcher
@@ -191,6 +221,48 @@ def script(job, book: Book, payload: dict, job_id: int) -> None:
         job.report.bar.show()
 
 
+RENDERING = [("Prepare sounds and voices", r"^Rendering audio drama"),
+             ("Speak the lines", r"^Synthesizing (\d+)/(\d+)"),
+             ("Mix and master", r"^Stitching ")]
+
+
+def render(job, book: Book, payload: dict, job_id: int) -> None:
+    """Make the audio of one part, or of every written part. Parts already up to date are left alone."""
+    from src import pipeline
+    from src.studio.run_job import Checklist
+    from src.studio.script import Part, plan
+    every = bool(payload.get("all"))
+    numbers = [p["n"] for p in plan(book) if Part(book, p["n"]).exists()] if every else [payload["part"]]
+    for finished, number in enumerate(numbers):
+        _part_job(job, book, number)
+        overall = {"label": "Parts finished", "state": "running", "done": finished,
+                   "total": len(numbers)} if every else None
+        checklist = job.report.bar.checklist = Checklist(RENDERING, overall)
+        _step(job, job_id, f"Making the audio of part {number}")
+        checklist.at(0)
+        job.report.bar.show()
+        pipeline.sounds(job)                 # anything added since the script was written
+        pipeline.narrators_step(job)
+        pipeline.render(job)
+        checklist.at(len(RENDERING))
+        if overall:
+            overall["done"] = finished + 1
+        job.report.bar.show()
+
+
+def boundary(job, book: Book, payload: dict, job_id: int) -> None:
+    """Move the break between two parts."""
+    from src.studio.boundary import move
+    _step(job, job_id, "Moving the part break")
+    move(book, payload["part"], payload["line_id"], payload["direction"])
+
+
+def start_afresh(job, book: Book, payload: dict, job_id: int) -> None:
+    from src.studio.reset import reset
+    _step(job, job_id, "Starting afresh")
+    reset(job, book, payload["target"], book.project["id"])
+
+
 def preview(job, book: Book, payload: dict, job_id: int) -> None:
     """Voice one line as a render would, so it can be heard."""
     from src import pipeline, pronunciation
@@ -242,6 +314,6 @@ def sound(job, book: Book, payload: dict, job_id: int) -> None:
     book._write(f"{part.offer_dir(target)}/offers.json", json.dumps(offers))
 
 
-KINDS = {"script": script, "preview": preview, "sound": sound, "fill": fill, "match": match, "another": another, "design": design, "hear": hear}
+KINDS = {"render": render, "boundary": boundary, "reset": start_afresh, "script": script, "preview": preview, "sound": sound, "fill": fill, "match": match, "design_all": design_all, "another": another, "design": design, "hear": hear}
 # jobs that rewrite the cast: the screens do not edit it while one is waiting or running
-REWRITE_CAST = ("analyse", "fill", "match", "script")
+REWRITE_CAST = ("analyse", "fill", "match", "design_all", "script", "render", "boundary", "reset")

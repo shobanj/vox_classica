@@ -12,7 +12,16 @@ export const active = (task) => Boolean(task) && BUSY.includes(task.state)
 export const find = (tasks, kinds, payload = {}) => tasks.findLast((t) =>
   [kinds].flat().includes(t.kind) && Object.entries(payload).every(([k, v]) => t.payload[k] === v))
 
-const stop = (task) => api(`/jobs/${task.id}/cancel`, { method: 'POST' }).catch(() => {})
+const act = (task, action) => api(`/jobs/${task.id}/${action}`, { method: 'POST' }).catch(() => {})
+const stop = (task) => act(task, 'cancel')
+
+// Long jobs can be paused: what is finished is kept, and Resume carries on from there
+function Pause({ task }) {
+  if (!['render', 'script'].includes(task.kind)) return null
+  if (task.state === 'running' || task.state === 'queued') return <button onClick={() => act(task, 'pause')}>Pause</button>
+  if (task.state === 'paused') return <button className="primary" onClick={() => act(task, 'resume')}>Resume</button>
+  return null
+}
 
 // "Direct the dialogue (step 2 of 5)", for the one-line bar
 function current(task) {
@@ -39,7 +48,15 @@ function State({ task }) {
 function Checklist({ task }) {
   return (
     <ol className="checklist">
-      {task.steps.map((s) => (
+      {task.steps.map((s) => (s.label === 'Parts finished' ? (
+        // a count across the parts, set apart so that it does not read as one of the steps
+        <li key={s.label} className="overall">
+          <span />
+          <span>All parts</span>
+          <progress value={s.done} max={s.total} />
+          <span className="note">{s.done} of {s.total}</span>
+        </li>
+      ) : (
         <li key={s.label} className={s.state}>
           <span aria-label={s.state}>{{ done: '✓', running: '▶', skipped: '–' }[s.state] || '○'}</span>
           <span>{s.label}</span>
@@ -49,7 +66,7 @@ function Checklist({ task }) {
               : <progress value={0} max={1} />}
           <span className="note">{s.total > 1 ? `${s.state === 'done' ? s.total : s.done} of ${s.total}` : ''}</span>
         </li>
-      ))}
+      )))}
     </ol>
   )
 }
@@ -59,7 +76,9 @@ export function Progress({ task }) {
   if (task.steps.length > 0 && task.state !== 'failed') return (
     <div id={`task-${task.id}`} aria-live="polite">
       <div className="progress">
-        <strong>{task.state === 'queued' ? 'Waiting for its turn' : task.step}</strong>
+        <strong>{task.state === 'queued' ? 'Waiting for its turn' : task.step}
+          {task.state === 'paused' && ' (paused)'}</strong>
+        <Pause task={task} />
         <button onClick={() => stop(task)}>Stop</button>
       </div>
       {task.state === 'waiting' && <State task={task} />}

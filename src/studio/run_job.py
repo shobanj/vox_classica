@@ -43,7 +43,8 @@ class Checklist:
     """The activities of a job that has several, each with its own count, shown as a list that ticks off."""
 
     def __init__(self, activities: list[tuple[str, str]], overall: dict | None = None):
-        """activities: [(label, pattern that its progress messages match)]. overall: a count kept above them."""
+        """activities: [(label, pattern that its progress messages match)]. A pattern with two groups reads "item n of
+        m" from the message. overall: a count kept above them."""
         self.patterns = [p for _, p in activities]
         self.items = [{"label": label, "state": "todo", "done": 0, "total": 0} for label, _ in activities]
         self.overall = overall
@@ -96,7 +97,13 @@ class DbBar:
                 at = self.checklist.match(fields["message"]) if self.checklist else None
                 if at is not None:
                     self.checklist.at(at)
-                    self.checklist.count(at, self.done, self.total)
+                    found = re.search(self.checklist.patterns[at], fields["message"])
+                    if found.groups():                  # "Synthesizing 3/42": two are finished
+                        self.checklist.count(at, int(found[1]) - 1, int(found[2]))
+                    elif fields["message"].startswith(("Stitching", "Rendering audio")):
+                        self.checklist.count(at, 0, 0)  # no count: it just takes a while
+                    else:
+                        self.checklist.count(at, self.done, self.total)
                     fields["steps"] = json.dumps(self.checklist.rows())
             db.update_job(self.job_id, **fields)
 
@@ -148,6 +155,10 @@ def build_job(project: dict, job_id: int):
     parser.set_defaults(**loaded.args)
     args = parser.parse_args([loaded.story_name])
     args.no_seed = True
+    # In the studio, new voices are designed with ElevenLabs when there is a key; a voice already chosen is kept
+    args.keep_voices = True
+    if "voices" not in loaded.args and os.getenv("ELEVENLABS_API_KEY"):
+        args.voices = "elevenlabs"
     return pipeline.Job(args, os.getenv("MODEL", "default-model"), make_reporter(job_id), loaded)
 
 

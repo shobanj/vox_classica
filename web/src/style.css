@@ -76,6 +76,7 @@ main:has(.taskbar) { padding-bottom: 130px; }
 .checklist li.todo, .checklist li.skipped { color: var(--muted); }
 .checklist li.done > span:first-child { color: var(--accent); font-weight: 700; }
 .checklist li.running { font-weight: 600; }
+.checklist li.overall { font-weight: 600; padding-bottom: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .checklist progress { width: 100%; }
 @media (max-width: 560px) { .checklist li { grid-template-columns: 20px 1fr 90px; } .checklist .note { display: none; } }
 .manuscript { gap: 2px; }
@@ -92,3 +93,9 @@ button.cue { min-height: 0; margin: 2px 8px 2px 0; padding: 2px 10px; border-rad
 .panel { padding: 8px 0; }
 label.inline { flex-direction: row; align-items: center; gap: 8px; }
 .line form input { flex: 1; min-width: 220px; }
+.alert { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 2px solid #7a4600; border-radius: 8px; color: #7a4600; background: #fff8ec; }
+.mark.done { color: #1b7f4b; }
+.mark.part { color: var(--muted); }
+.mark.stale { color: #b35c00; font-weight: 700; }
+.reset { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
+.tabs a { white-space: nowrap; padding-left: 10px; padding-right: 10px; }

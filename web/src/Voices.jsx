@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { api } from './api.js'
+import CreditsAlert from './Credits.jsx'
 import { Progress, find } from './tasks.jsx'
 
 export default function Voices({ book, send, base, busy, tasks }) {
   const [all, setAll] = useState(false)
   const [design, setDesign] = useState(null)          // { tag, description } while the description is being edited
   const [problem, setProblem] = useState('')
+  const [confirm, setConfirm] = useState(false)
 
+  const designing = book.voice_source === 'design'
   const main = book.cast.filter((c) => c.narrator || c.mentions >= book.main_mentions || c.has_voice)
   const shown = all ? book.cast : main
   const without = main.filter((c) => !c.has_voice).length
@@ -32,11 +35,37 @@ export default function Voices({ book, send, base, busy, tasks }) {
       <section className="card">
         <div className="between">
           <h2>Voices</h2>
-          <button className="primary" disabled={busy || !without || !book.has_library} onClick={() => send('/tasks/match')}>
-            Choose voices for {without} without one
-          </button>
+          {designing ? book.to_design.length > 0 && (
+            <button className="primary" disabled={busy || confirm} onClick={() => setConfirm(true)}>
+              Design {book.to_design.length} {book.to_design.length === 1 ? 'voice' : 'voices'}
+            </button>
+          ) : without > 0 && (
+            <button className="primary" disabled={busy || !book.has_library} onClick={() => send('/tasks/match')}>
+              Look up {without} {without === 1 ? 'voice' : 'voices'}
+            </button>
+          )}
         </div>
-        <Progress task={find(tasks, 'match')} />
+        <fieldset className="stack">
+          <legend>Where new voices come from</legend>
+          {[['design', 'Design voices with ElevenLabs (uses credits)', !book.can_design],
+            ['library', 'Look up voices in the free Common Voice library', !book.has_library]].map(([value, label, off]) => (
+            <label className="switch" key={value}>
+              <input type="radio" name="source" checked={book.voice_source === value} disabled={busy || off}
+                onChange={() => { setConfirm(false); send('/voice-source', 'PUT', { source: value }) }} />
+              {label}
+            </label>
+          ))}
+          <p className="note">This also applies to speakers who still have no voice when you make the audio.</p>
+        </fieldset>
+        {confirm && designing && book.to_design.length > 0 && (
+          <CreditsAlert base={base.slice(4)} names={book.to_design} onCancel={() => setConfirm(false)}
+            onConfirm={() => { setConfirm(false); send('/tasks/design_all') }} />
+        )}
+        {designing && book.to_design.length > 0 && !confirm && (
+          <p>{book.to_design.join(', ')} {book.to_design.length === 1 ? 'has' : 'have'} no designed voice yet. Designing
+            replaces any free voice, except a locked one.</p>
+        )}
+        <Progress task={find(tasks, ['match', 'design_all'])} />
         {!book.has_library && <p className="warning">The free voice library has not been set up on this machine
           (data/voices/voices.db).</p>}
         {!book.can_design && <p>Designing new voices needs an ElevenLabs key in .env.</p>}
@@ -62,9 +91,9 @@ export default function Voices({ book, send, base, busy, tasks }) {
             : <p>No voice yet.</p>}
           <div className="row">
             <button disabled={busy || !book.has_library || c.locked}
-              onClick={() => send('/tasks/another', 'POST', { tag: c.tag })}>Find others</button>
+              onClick={() => send('/tasks/another', 'POST', { tag: c.tag })}>Find free voices</button>
             <button disabled={busy || !book.can_design || c.locked} onClick={() => redesign(c.tag)}>
-              {c.has_voice ? 'Redesign' : 'Design'}
+              {c.has_voice ? 'Redesign' : 'Design'} (credits)
             </button>
             {c.has_voice && (
               <button disabled={busy} onClick={() => send(`/voices/${c.tag}/lock`, 'POST', { locked: !c.locked })}>

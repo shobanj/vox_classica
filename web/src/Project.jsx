@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import Render from './Render.jsx'
+import Reset from './Reset.jsx'
 import Script from './Script.jsx'
 import Setup from './Setup.jsx'
 import Status from './Status.jsx'
+import { tasksKey } from './tasks.jsx'
 
-const TABS = { '': 'Analysis', cast: 'Cast', narrator: 'Narrator', voices: 'Voices', pronunciation: 'Pronunciation', script: 'Script and sounds' }
+const MARKS = { done: ['✓', 'done'], part: ['◐', 'partly done'], stale: ['!', 'out of date'] }
+
+const TABS = { '': 'Analysis', cast: 'Cast', narrator: 'Narrator', voices: 'Voices', pronunciation: 'Pronunciation', script: 'Script and sounds', render: 'Render' }
 
 export default function Project({ id, tab = '', part, jobs }) {
   const [project, setProject] = useState(null)
   const [error, setError] = useState('')
+  const [marks, setMarks] = useState({})
+  const [changes, setChanges] = useState(0)
   const pushed = jobs?.[id]?.job
   // results change when a step ends, so read the project again then
   const when = `${pushed?.id}:${pushed?.state}:${pushed?.step_index}`
@@ -16,6 +23,17 @@ export default function Project({ id, tab = '', part, jobs }) {
   useEffect(() => {
     api(`/projects/${id}`).then(setProject).catch((e) => setError(e.message))
   }, [id, when])
+
+  // tab marks are read again after anything changes: a request from a screen, or a job moving on
+  useEffect(() => {
+    const changed = () => setChanges((n) => n + 1)
+    window.addEventListener('studio-changed', changed)
+    return () => window.removeEventListener('studio-changed', changed)
+  }, [])
+  const moved = tasksKey(jobs?.[id]?.tasks ?? project?.tasks ?? [])
+  useEffect(() => {
+    api(`/projects/${id}/progress`).then(setMarks).catch(() => setMarks({}))
+  }, [id, when, moved, changes])
 
   if (!project) return error ? <p className="error" role="alert">{error}</p> : <p>Loading…</p>
 
@@ -47,14 +65,19 @@ export default function Project({ id, tab = '', part, jobs }) {
 
       {state === 'done' && (
         <nav className="tabs">
-          {Object.entries(TABS).map(([key, label]) => (
-            <a key={key} href={`#/project/${id}${key && `/${key}`}`} aria-current={(setting ? tab : '') === key ? 'page' : undefined}>
-              {label}
-            </a>
-          ))}
+          {Object.entries(TABS).map(([key, label]) => {
+            const mark = MARKS[marks[key || 'analysis']]
+            return (
+              <a key={key} href={`#/project/${id}${key && `/${key}`}`} aria-current={(setting ? tab : '') === key ? 'page' : undefined}>
+                {label}
+                {mark && <span className={`mark ${marks[key || 'analysis']}`} title={mark[1]} aria-label={mark[1]}> {mark[0]}</span>}
+              </a>
+            )
+          })}
         </nav>
       )}
-      {setting && tab === 'script' ? <Script id={id} number={Number(part) || 1} tasks={tasks} />
+      {setting && tab === 'render' ? <Render id={id} tasks={tasks} />
+        : setting && tab === 'script' ? <Script id={id} number={Number(part) || 1} tasks={tasks} />
         : setting ? <Setup id={id} screen={tab} tasks={tasks} /> : (
       <>
       <section className="card">
@@ -139,12 +162,13 @@ export default function Project({ id, tab = '', part, jobs }) {
           <p>{results.documents} letters, diaries and similar documents found. {results.words} words have a suggested
             pronunciation.</p>
           <p>Check the <a href={`#/project/${id}/cast`}>cast</a> next, then the narrator, voices and pronunciation.
-            Then write and check each part's <a href={`#/project/${id}/script/1`}>script and sounds</a>.
-            Rendering is still done from the command line.</p>
+            Then write and check each part's <a href={`#/project/${id}/script/1`}>script and sounds</a>,
+            and <a href={`#/project/${id}/render`}>render</a> the audio.</p>
         </section>
       )}
       </>
       )}
+      {state === 'done' && <Reset key={setting ? tab : ''} id={id} tab={setting ? tab : ''} tasks={tasks} />}
     </>
   )
 }

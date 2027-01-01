@@ -7,6 +7,8 @@ import glob
 import json
 import math
 import os
+import sys
+import subprocess
 import re
 import shutil
 import time
@@ -15,7 +17,7 @@ from urllib.parse import urlparse
 
 import yaml
 from dotenv import dotenv_values
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,6 +25,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from src import parts
 from src.pipeline import read_text_file
 from src.studio import db
+from src.studio.book import Book
+from src.studio.reset import TABS as RESET_TABS
+from src.studio.script import Part, plan as script_plan
+from src.studio.tasks import MAIN_MENTIONS
 from src.studio.dispatcher import Dispatcher, log_path
 from src.studio.run_job import ANALYSE_STEPS, ROOT, max_minutes_for
 from src.studio.script_api import router as script_routes
@@ -259,6 +265,91 @@ def delete(project_id: str):
     _not_busy(project_id)
     db.delete_project(project_id)               # first, so the queue cannot start a job on a half-removed folder
     shutil.rmtree(db.project_dir(project_id), ignore_errors=True)
+
+
+_render_seen: dict[str, tuple] = {}                  # project -> (what its files looked like, the answer)
+
+
+def _signature(project_id: str) -> tuple:
+    newest, count = 0.0, 0
+    for root, folders, files in os.walk(db.project_dir(project_id)):
+        if "history" in folders:
+            folders.remove("history")
+        for name in files:
+            if name != "job.log":
+                count += 1
+                newest = max(newest, os.path.getmtime(os.path.join(root, name)))
+    env = os.path.join(ROOT, ".env")
+    return count, newest, os.path.getmtime(env) if os.path.exists(env) else 0
+
+
+@app.get("/api/projects/{project_id}/progress")
+def progress(project_id: str):
+    """How far each tab has got: done, part, stale (needs doing again) or todo."""
+    project = _project_or_404(project_id)
+    last = db.latest_job(project_id)
+    book = Book(project)
+    cast = book.cast() if last and last["state"] == "done" else []
+    if not cast:
+        return {}
+
+    def of(done: int, total: int) -> str:
+        return "done" if total and done == total else "part" if done else "todo"
+
+    counts = book.mentions(cast)
+    main = [c for c in cast if c.tag == "NARRATOR" or c.is_narrator or counts.get(c.tag, 0) >= MAIN_MENTIONS]
+    known = [c for c in main if all(str(v).lower() not in ("", "0", "unknown") for v in (
+        c.base_voice_profile.gender, c.base_voice_profile.age_estimate or c.base_voice_profile.age_range,
+        c.base_voice_profile.accent))]
+    narrator = next((c for c in cast if book._is_narrator(c)), None)
+    words = book.words().values()
+    decided = [w for w in words if w.get("status") in ("approved", "rejected")]
+    parts_plan = script_plan(book)
+    written = [p for p in parts_plan if Part(book, p["n"]).exists()]
+    try:
+        audio = [s["state"] for s in render_status(project_id)] if written else []
+    except HTTPException:                              # the other marks still stand
+        audio = []
+    made = audio.count("ready")
+    return {
+        "analysis": "done",
+        "cast": of(len(known), len(main)),
+        "narrator": "done" if narrator and narrator.base_voice_profile.gender not in ("", "unknown") else "todo",
+        "voices": of(sum(1 for c in main if book.voice_file(c)), len(main)),
+        "pronunciation": of(len(decided), len(words)) if words else "done",
+        "script": of(len(written), len(parts_plan)),
+        "render": "stale" if "out_of_date" in audio else of(made, len(parts_plan)),
+    }
+
+
+@app.post("/api/projects/{project_id}/reset", status_code=201)
+def start_afresh(project_id: str, body: dict = Body(...)):
+    _project_or_404(project_id)
+    _not_busy(project_id)
+    tab = body.get("tab")
+    if tab not in RESET_TABS:
+        raise HTTPException(400, "There is no such tab.")
+    if tab != "project" and (db.latest_job(project_id) or {}).get("state") != "done":
+        raise HTTPException(409, "Wait for analysis to finish.")
+    return {"job": db.add_job(project_id, "reset", payload={"target": tab})}
+
+
+@app.get("/api/projects/{project_id}/render")
+def render_status(project_id: str):
+    """What each part's audio is like, and what making it would take."""
+    _project_or_404(project_id)
+    signature = _signature(project_id)
+    if project_id in _render_seen and _render_seen[project_id][0] == signature:
+        return _render_seen[project_id][1]
+    env = {**os.environ, "STUDIO_DATA": db.project_dir(project_id), "PYTHONIOENCODING": "utf-8"}
+    run = subprocess.run([sys.executable, "-W", "ignore", "-m", "src.studio.status", project_id], cwd=ROOT, env=env,
+                         capture_output=True, text=True, encoding="utf-8", timeout=180)
+    if run.returncode:
+        print(run.stderr[-3000:])
+        raise HTTPException(500, "Could not work out what needs rendering: " + run.stderr.strip().split("\n")[-1][:300])
+    answer = json.loads(run.stdout.strip().split("\n")[-1])
+    _render_seen[project_id] = (signature, answer)
+    return answer
 
 
 # ---- jobs ---------------------------------------------------------------- #

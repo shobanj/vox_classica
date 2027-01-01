@@ -1,6 +1,7 @@
 """The API behind the Cast, Narrator, Voices and Pronunciation screens."""
 import os
 
+import yaml
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
@@ -56,6 +57,7 @@ def book_state(project_id: str):
     cast = book.cast()
     counts, duplicates = book.mentions(cast), book.duplicates(cast)
     words = []
+    to_design = [c.canonical_name for c in book.wanting_design(cast, counts, MAIN_MENTIONS)]
     for term, e in book.words().items():
         heard = e.get("auditioned") == e.get("respelling")
         status = ("rejected" if e.get("status") == "rejected" else
@@ -66,9 +68,47 @@ def book_state(project_id: str):
                       "heard": heard and os.path.exists(book.audition_path(term))})
     return {"cast": [_character(book, c, counts, duplicates) for c in cast], "can_undo": book.can_undo(),
             "documents": book.documents(), "own_documents": book.own_documents(), "words": words,
-            "main_mentions": MAIN_MENTIONS,
+            "main_mentions": MAIN_MENTIONS, "to_design": to_design, "voice_source": _voice_source(book),
             "can_design": bool(os.getenv("ELEVENLABS_API_KEY") or _env("ELEVENLABS_API_KEY")),
             "has_library": os.path.exists("data/voices/voices.db")}
+
+
+def _voice_source(book: Book) -> str:
+    """Where new voices come from: "design" (ElevenLabs, the default when there is a key) or "library"."""
+    chosen = _settings(book).get("voices")
+    if chosen:
+        return "design" if chosen == "elevenlabs" else "library"
+    return "design" if os.getenv("ELEVENLABS_API_KEY") or _env("ELEVENLABS_API_KEY") else "library"
+
+
+def _settings(book: Book) -> dict:
+    path = book.path("project.yaml")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+@router.put("/voice-source")
+def change_voice_source(project_id: str, body: dict = Body(...)):
+    book = _editable(project_id)
+    source = body.get("source")
+    if source not in ("design", "library"):
+        raise HTTPException(400, "Choose designed or free voices.")
+    settings = _settings(book)
+    settings["voices"] = "elevenlabs" if source == "design" else "commonvoice"
+    with open(book.path("project.yaml"), "w", encoding="utf-8") as f:
+        yaml.safe_dump(settings, f, allow_unicode=True, sort_keys=False)
+    return {"source": source}
+
+
+@router.get("/voice-credits")
+def voice_credits(project_id: str):
+    """ElevenLabs credits remaining, or null if the key cannot say."""
+    from src.audio.voice_designer import credits_left
+    _book(project_id)
+    key = os.getenv("ELEVENLABS_API_KEY") or _env("ELEVENLABS_API_KEY")
+    return {"left": credits_left(key) if key else None}
 
 
 def _env(name: str) -> str:
@@ -199,7 +239,7 @@ def start_task(project_id: str, kind: str, body: dict = Body(default={})):
         payload["term"] = str(body.get("term", ""))
         if payload["term"] not in book.words():
             raise HTTPException(400, "No such word.")
-    if kind not in ("fill", "match", "another", "design", "hear"):
+    if kind not in ("fill", "match", "design_all", "another", "design", "hear"):
         raise HTTPException(404, "no such task")
     if kind != "hear" and db.active_kinds(project_id) - {"hear", "preview"}:
         raise HTTPException(409, "This project already has a job. Wait for it, or stop it.")

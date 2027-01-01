@@ -1,6 +1,6 @@
 # Vox Classica Studio: web interface design
 
-Status: 2026-12-31. Stages 1 to 4 (section 9) are built; stage 5 is not.
+Status: 2026-12-31. Stages 1 to 5 (section 9) are built.
 Mockup: https://claude.ai/artifact/Rdjzz6M3Lzi91KXPtAmXHC (private; sample data, most buttons do nothing)
 
 ## 1. Goal and scope
@@ -231,6 +231,11 @@ Stage 4 notes: line changes are written into the part's script and also recorded
 written, so they survive writing it again (`src/studio/script.py`). Sounds are edited on the script screen; there is
 no separate sounds screen. A line preview is made the way a render makes it, so a render can reuse the clip. The
 progress of smaller jobs appears beside the item and in a bar pinned to the bottom. Moving a part break is stage 5.
+
+Stage 5 notes: what is out of date is worked out by a short process with the project's settings
+(`src/studio/status.py`). Moving a part break (`src/studio/boundary.py`) needs both parts written, and clears the
+undo history. A moved break is marked in the parts plan so that the command line keeps it. Not built from section
+2.8: flagging a line while listening.
 
 Added after first use: the narrator tab chooses between a separate storyteller and a character; all parts can be
 written in one job; a job with several activities lists them, each with its own progress.

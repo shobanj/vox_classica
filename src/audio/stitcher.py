@@ -74,16 +74,8 @@ class AudioStitcher:
         name = self.tts_driver.__class__.__name__
         return "fish" if "FishAudio" in name else "elevenlabs" if "ElevenLabs" in name else "edge"
 
-    def line_clip(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = f"{DATA}/output",
-                  force: bool = False, before: Optional[Callable[[], None]] = None) -> tuple[str, bool]:
-        """
-        The audio of one line: made now, or reused if a line with the same words, voice and settings exists.
-        Returns (path, True if it was picked up from a clip saved under an old name).
-        """
-        # A line with no letters or digits (a "* * * * *" section break) has nothing to say: it becomes a silence
-        if not any(ch.isalnum() for ch in node.text):
-            return self._silence(output_dir), False
-
+    def clip_path(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = f"{DATA}/output"):
+        """Where this line's audio belongs, and what it would be made from. Makes nothing."""
         # Resolve the speaker's voice; an unknown tag is read by the narrator
         _, settings = voice_map.get(node.speaker_tag) or voice_map.get("NARRATOR")
         is_narration = node.node_type == "narration"
@@ -102,6 +94,19 @@ class AudioStitcher:
 
         engine = self.engine_slug()
         path = clips.path_for(output_dir, engine, clips.key(engine, text_for_tts, settings, model, sampling))
+        return path, text_for_tts, settings, model, sampling, engine
+
+    def line_clip(self, node: ScriptNode, voice_map: dict, respell: dict, output_dir: str = f"{DATA}/output",
+                  force: bool = False, before: Optional[Callable[[], None]] = None) -> tuple[str, bool]:
+        """
+        The audio of one line: made now, or reused if a line with the same words, voice and settings exists.
+        Returns (path, True if it was picked up from a clip saved under an old name).
+        """
+        # A line with no letters or digits (a "* * * * *" section break) has nothing to say: it becomes a silence
+        if not any(ch.isalnum() for ch in node.text):
+            return self._silence(output_dir), False
+
+        path, text_for_tts, settings, model, sampling, engine = self.clip_path(node, voice_map, respell, output_dir)
         if not force:
             if os.path.exists(path) and os.path.getsize(path):
                 return path, False

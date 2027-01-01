@@ -75,6 +75,7 @@ export default function Script({ id, number, tasks }) {
         </div>
         <Progress task={find(tasks, 'script', { part: number })} />
         <Progress task={find(tasks, 'script', { part: 0 })} />
+        <Progress task={find(tasks, 'boundary', { part: number })} />
         {!part.written && <p>Writing a part's script and its scenes uses the language model.</p>}
         {parts.length > 1 && <p>{parts.filter((p) => p.written).length} of {parts.length} parts written. Write all parts
           does the rest one after another, and leaves finished ones alone.</p>}
@@ -101,7 +102,7 @@ export default function Script({ id, number, tasks }) {
               <div key={line.id}>
                 {scene && <Scene scene={scene} part={part} send={send} busy={busy} tasks={tasks} base={`/api${base}/${number}`} />}
                 <Line line={line} part={part} send={send} busy={busy} tasks={tasks} base={`/api${base}/${number}`}
-                  open={selected === line.id} onOpen={() => setSelected(selected === line.id ? '' : line.id)} />
+                  number={number} total={parts.length} open={selected === line.id} onOpen={() => setSelected(selected === line.id ? '' : line.id)} />
               </div>
             )
           })}
@@ -148,7 +149,8 @@ function Scene({ scene, part, send, busy, base, tasks }) {
   )
 }
 
-function Line({ line, part, send, busy, base, tasks, open, onOpen }) {
+function Line({ line, part, send, busy, base, tasks, number, total, open, onOpen }) {
+  const [moving, setMoving] = useState('')
   const recording = find(tasks, 'preview', { line_id: line.id })
   const [text, setText] = useState(line.text)
   const [sound, setSound] = useState('')
@@ -198,6 +200,22 @@ function Line({ line, part, send, busy, base, tasks, open, onOpen }) {
             </button>
           </div>
           <Progress task={recording} />
+          {total > 1 && (
+            <div className="row middle">
+              {[['previous', number > 1, `This paragraph and all above to part ${number - 1}`],
+                ['next', number < total, `This paragraph and all below to part ${number + 1}`]]
+                .filter(([, possible]) => possible).map(([direction, , label]) => (
+                  <button key={direction} disabled={busy} className={moving === direction ? 'danger' : ''}
+                    onClick={() => {
+                      if (moving !== direction) return setMoving(direction)
+                      setMoving('')
+                      send('/tasks/boundary', 'POST', { line_id: line.id, direction })
+                    }}>
+                    {moving === direction ? `Confirm: ${label}` : `Move: ${label}`}
+                  </button>
+                ))}
+            </div>
+          )}
           {line.cues.map((c) => (
             <div key={c.id} className="stack panel">
               <div className="row middle">

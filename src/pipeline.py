@@ -183,10 +183,21 @@ def clean(job: Job) -> None:
 # ====================================================================== #
 #  Split a long text into parts                                          #
 # ====================================================================== #
+def _moved_plan(job: Job, text: str) -> list[dict]:
+    """A plan whose part breaks were moved by hand is kept, as long as it still covers the text."""
+    path = f"{DATA}/parts/{job.book}/plan.json"
+    if not os.path.exists(path):
+        return []
+    plan = json.loads(job.read(path))
+    if any(p.get("moved") for p in plan) and plan[-1]["end"] == len(text.split("\n")):
+        return plan
+    return []
+
+
 def split(job: Job) -> list[dict]:
     """Plan the parts and, if there is more than one, write their texts. Sets job.plan."""
     text = job.read(job.cleaned_path)
-    job.plan = parts.plan_parts(text, job.args.max_minutes)
+    job.plan = _moved_plan(job, text) or parts.plan_parts(text, job.args.max_minutes)
     if job.multi:
         parts.write_parts(job.book, text, job.plan)
         job.report.log(f"\n[bold]{job.book} is long: about {sum(p['minutes'] for p in job.plan):.0f} minutes, "
@@ -589,7 +600,9 @@ def render_inputs(job: Job) -> str:
         [n.model_dump(exclude={"node_index", "line_id"}) for n in nodes],
         job.sheet, [bool(f) and os.path.exists(f) for f in sound_files],
         pronunciation.active(pronunciation.load(job.book)),
-        voices, job.engine, job.args.voices,
+        voices, job.engine,
+        # in the studio this only says where a missing voice comes from; the voices themselves are listed above
+        "commonvoice" if getattr(job.args, "keep_voices", False) else job.args.voices,
         {k: os.environ[k] for k in AUDIO_SETTINGS if k in os.environ},
         metadata, stamps.file_digest(metadata["cover"]))
 
@@ -601,6 +614,27 @@ def _render_is_current(job: Job) -> bool:
     older = (job.script_path, f"{DATA}/pronunciations/{book}.json", f"{DATA}/narrators/{book}.json",
              job.scenes_path if job.sheet else "", job.project.path if job.project else "")
     return stamps.is_current(job.unit, "render", render_inputs(job), job.wav_path, older)
+
+
+def _without_voice(cast: list, everyone: list) -> list:
+    """The speakers with no voice. One who shares another's voice takes it, or has that character designed too."""
+    def voiced(c):
+        return os.path.exists(c.base_voice_profile.reference_audio_path or "")
+
+    by_tag = {c.tag: c for c in everyone}
+    wanted = []
+    for c in cast:
+        if voiced(c):
+            continue
+        source = by_tag.get(c.base_voice_profile.same_voice_as)
+        if source is not None and source is not c and voiced(source):
+            c.base_voice_profile.reference_audio_path = source.base_voice_profile.reference_audio_path
+            c.base_voice_profile.seed_dialogue = source.base_voice_profile.seed_dialogue
+            continue
+        for x in (c, source):
+            if x is not None and x not in wanted:
+                wanted.append(x)
+    return wanted
 
 
 def _assign_voices(job: Job, nodes: list, everyone: list, cast: list) -> None:
@@ -620,11 +654,13 @@ def _assign_voices(job: Job, nodes: list, everyone: list, cast: list) -> None:
 
     if job.engine in FISH and args.voices == "elevenlabs":
         from src.audio.voice_designer import VoiceDesigner, design_needed
-        if any(design_needed(c) for c in cast):
+        keep = getattr(args, "keep_voices", False)      # studio: only speakers who have no voice at all
+        wanted = _without_voice(cast, everyone) if keep else cast
+        if wanted if keep else any(design_needed(c) for c in cast):
             try:
                 with job.report.task("Designing character voices with ElevenLabs...") as (bar, task):
-                    VoiceDesigner(job.book, reuse_existing=job.multi).design_cast(
-                        cast, log=lambda m: log(f"  [cyan]voice[/cyan] {m}"),
+                    VoiceDesigner(job.book, reuse_existing=job.multi or keep).design_cast(
+                        wanted, log=lambda m: log(f"  [cyan]voice[/cyan] {m}"),
                         story_text=job.read(job.cleaned_path), model_name=job.model,
                         progress=job.report.updater(bar, task, "[cyan]Designing voices: "))
                 job.save_characters(everyone)
@@ -642,9 +678,16 @@ def _assign_voices(job: Job, nodes: list, everyone: list, cast: list) -> None:
                 return False
             return not p.startswith(("data/voices/", f"{DATA}/voices/")) or not os.path.exists(p) or clip_level_dbfs(p) < MIN_LEVEL_DBFS
 
-        if args.force or any(needs_voice(c) for c in cast):
+        keep = getattr(args, "keep_voices", False)
+        wanted = _without_voice(cast, everyone) if keep else cast
+        if wanted if keep else (args.force or any(needs_voice(c) for c in cast)):
             try:
-                VoiceMatcher().match_cast(cast, log=lambda m: log(f"  [cyan]voice[/cyan] {m}"))
+                matcher = VoiceMatcher()
+                if keep:                                    # not someone who is already in this cast
+                    taken = {os.path.basename(os.path.dirname(c.base_voice_profile.reference_audio_path or ""))
+                             .rsplit("_", 1)[-1] for c in everyone}
+                    matcher.speakers = [s for s in matcher.speakers if s["id"] not in taken]
+                matcher.match_cast(wanted, log=lambda m: log(f"  [cyan]voice[/cyan] {m}"))
                 job.save_characters(everyone)
             except FileNotFoundError as e:
                 log(f"[yellow]Common Voice library unavailable ({e}).[/yellow]")
@@ -672,11 +715,8 @@ def _driver(job: Job, nodes: list):
 
 
 def render(job: Job) -> None:
-    from src.progress import make_progress
     log = job.report.log
-    job.report.check()
-    with make_progress(job.report.console) as bar:
-        task = bar.add_task("[cyan]Phase 4: Rendering audio drama...", total=100)
+    with job.report.task("Phase 4: Rendering audio drama...", total=100) as (bar, task):
         if not job.args.force and _render_is_current(job):
             bar.update(task, completed=100, description="[green]Phase 4: Skipped (audio deliverables up to date)")
         else:

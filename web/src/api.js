@@ -6,6 +6,7 @@ export async function api(path, options = {}) {
     const body = await res.json().catch(() => ({}))
     throw new Error(typeof body.detail === 'string' ? body.detail : `The server answered ${res.status}.`)
   }
+  if (options.method && options.method !== 'GET') window.dispatchEvent(new Event('studio-changed'))
   return res.status === 204 ? null : res.json()
 }
 

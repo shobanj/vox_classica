@@ -18,7 +18,7 @@ def _part(project_id: str, number: int) -> Part:
 
 def _editable(project_id: str, number: int) -> Part:
     part = _part(project_id, number)
-    if db.active_kinds(project_id) & {"script", "fill", "match"}:
+    if db.active_kinds(project_id) & {"script", "fill", "match", "design_all", "render", "boundary", "reset"}:
         raise HTTPException(409, "A job is changing this project. Wait for it to finish, or stop it.")
     return part
 
@@ -148,11 +148,25 @@ def choose_sound(project_id: str, number: int, target: str, body: dict = Body(..
     _apply(_editable(project_id, number).choose_sound, target, int(body.get("offer", -1)))
 
 
+# ---- audio ------------------------------------------------------------------ #
+@router.get("/{number}/audio")
+def part_audio(project_id: str, number: int, download: bool = False):
+    part = _part(project_id, number)
+    path = part.book.path("output", f"{part.unit}.mp3")
+    if not os.path.exists(path):
+        raise HTTPException(404, "not made yet")
+    name = None
+    if download:
+        title = "".join(c for c in part.book.project["title"] if c.isalnum() or c in " -_").strip() or part.unit
+        name = f"{title} - part {number}.mp3" if len(part.plan) > 1 else f"{title}.mp3"
+    return FileResponse(path, media_type="audio/mpeg", filename=name)
+
+
 # ---- jobs ------------------------------------------------------------------- #
 @router.post("/{number}/tasks/{kind}", status_code=201)
 def start(project_id: str, number: int, kind: str, body: dict = Body(default={})):
     part = _editable(project_id, number)
-    every = kind == "script" and bool(body.get("all"))
+    every = kind in ("script", "render") and bool(body.get("all"))
     payload = {"part": 0 if every else number, "all": every, "again": bool(body.get("again"))}
     if kind == "preview":
         payload["line_id"] = str(body.get("line_id", ""))
@@ -161,6 +175,14 @@ def start(project_id: str, number: int, kind: str, body: dict = Body(default={})
         payload["target"], payload["generate"] = str(body.get("target", "")), bool(body.get("generate"))
         _apply(part.offer_dir, payload["target"])
         _apply(_current_file, part, payload["target"])
+    elif kind == "boundary":
+        payload["line_id"], payload["direction"] = str(body.get("line_id", "")), str(body.get("direction", ""))
+        _apply(part._node, part.nodes(), payload["line_id"])
+        if payload["direction"] not in ("previous", "next"):
+            raise HTTPException(400, "Move to the previous or the next part.")
+    elif kind == "render":
+        if not every and not part.exists():
+            raise HTTPException(409, "Write this part's script first.")
     elif kind != "script":
         raise HTTPException(404, "no such task")
     if kind != "preview" and db.active_kinds(project_id) - {"hear", "preview"}:

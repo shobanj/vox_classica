@@ -38,9 +38,20 @@ Short stories (a few thousand words) are the intended size.
 ## Web interface
 
 It covers setting up a book and checking its scripts: upload and analysis (with progress, pause and stop), then tabs to edit the cast, the
-narrator and who reads each document, to choose or design voices, to check pronunciations, and to edit each part's
-script and sounds. Rendering is still done from the command line.
+narrator and who reads each document, to choose or design voices, to check pronunciations, to edit each part's
+script and sounds, and to make the audio.
 
+- **Voices** are designed with ElevenLabs when `.env` has a key (uses credits), both from the Voices tab and for any
+  speaker still without one at render time. A warning lists who will get one before anything is spent. The Voices
+  tab can switch a project to looking up free library voices instead.
+- Each tab shows how far it has got: ✓ done, ◐ partly done, ! out of date.
+- **Start afresh**, at the foot of each tab, clears that step's work and whatever was built on it. The Analysis tab
+  does it for the whole project. What is cleared moves to the project's `history/reset_…` folder. Designed voices and
+  spoken lines are kept, so they are not paid for twice.
+- **Render** shows each part as not made, ready or out of date, with how many lines would have to be spoken. Nothing
+  is rebuilt until you ask. The earlier audio stays playable, and each part can be downloaded as MP3.
+- On a book with several parts, a selected line can move its paragraph, with everything above or below it, into the
+  neighbouring part. No line has to be spoken again.
 - **Script and sounds** writes one part at a time. Select a line to change its words, mood tags or speaker, record
   just that line, or add a sound before, during or after it. Select a scene heading to change its room or background
   sound. **Find others** searches Freesound; **Generate** uses ElevenLabs credits. Writing the script again keeps your
