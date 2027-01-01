@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import CreditsAlert from './Credits.jsx'
+import PlayButton from './PlayButton.jsx'
 import { api } from './api.js'
-import { Progress, TaskBar, active, find, isBusy, tasksKey } from './tasks.jsx'
+import { Making, Progress, TaskBar, active, find, fraction, isBusy, tasksKey } from './tasks.jsx'
 
 const STATES = {
   unwritten: ['No script yet', ''], not_made: ['Not made', ''], ready: ['Ready', 'ok'], out_of_date: ['Out of date', 'warn'],
@@ -75,6 +76,9 @@ export default function Render({ id, tasks }) {
             const [label, tone] = STATES[p.state]
             const audio = `/api${base}/parts/${p.n}/audio`
             const made = p.state === 'ready' || p.state === 'out_of_date'
+            // the job for this part, or the job for all of them while it is on this one
+            const making = active(task) ? task
+              : active(whole) && whole.step.endsWith(`of part ${p.n}`) ? whole : null
             return (
               <section className="card" key={p.n}>
                 <div className="between">
@@ -92,21 +96,22 @@ export default function Render({ id, tasks }) {
                     {p.designs ? 'designed with ElevenLabs (uses credits)' : 'from the free library'}. To choose it
                     yourself, use the <a href={`#/project/${id}/voices`}>Voices</a> tab first.</p>
                 )}
-                {made && <audio controls preload="none" aria-label={`Part ${p.n}`} src={`${audio}?v=${changed}`} />}
+                {p.state !== 'unwritten' && <div className="row middle">
+                  <PlayButton seek label={parts.length > 1 ? `part ${p.n}` : 'the story'} disabled={busy || checking}
+                    working={Boolean(making)} progress={fraction(making)}
+                    src={made ? `${audio}?v=${p.made}` : ''}
+                    make={p.state === 'not_made' ? () => make(p.n) : undefined} />
+                  {p.state === 'out_of_date' && !making && (
+                    <button disabled={busy || checking} onClick={() => make(p.n)}>Rebuild</button>
+                  )}
+                  {made && <a href={`${audio}?download=true`}>Download MP3</a>}
+                </div>}
                 {p.state === 'out_of_date' && <p className="note">This is the earlier version, until you rebuild it.</p>}
                 {asking && !asking.all && asking.number === p.n && (
                   <CreditsAlert base={base} names={asking.names} onCancel={() => setAsking(null)}
                     onConfirm={() => make(p.n, false, true)} />
                 )}
-                <Progress task={task} />
-                <div className="row middle">
-                  {p.state !== 'unwritten' && p.state !== 'ready' && !active(task) && (
-                    <button disabled={busy || checking} onClick={() => make(p.n)}>
-                      {p.state === 'not_made' ? 'Make the audio' : 'Rebuild'}
-                    </button>
-                  )}
-                  {made && <a href={`${audio}?download=true`}>Download MP3</a>}
-                </div>
+                {(making || task?.state === 'failed') && <Making task={making || task} />}
               </section>
             )
           })}

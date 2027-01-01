@@ -114,6 +114,8 @@ class ScriptParser:
             '   - Node 2 (narration, NARRATOR): she said to herself,\n'
             '   - Node 3 (dialogue, CHARACTER_1): "before he takes a second look..."\n'
             "   NEVER include speech tags like 'she said', 'said Della', 'asked Jim' inside a dialogue node. Dialogue nodes contain ONLY the spoken words.\n"
+            "   A letter, note or message belongs to its writer: tag all of it with the writer, including the "
+            "greeting and the signature, even though it has no quotation marks.\n"
             "3. For each node output:\n"
             '   "para_ref"    : the [P#] label this node came from (e.g. "P1", "P3")\n'
             '   "speaker_tag" : one of the CHARACTER tags above, or NARRATOR\n'

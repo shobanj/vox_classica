@@ -43,7 +43,8 @@ def part_status(job, voice_map, stitcher, respell, unvoiced: set) -> dict:
         state = "ready"
     else:
         state = "out_of_date"
-    return {"state": state, "lines": len(spoken), "to_voice": to_voice, "characters": characters,
+    made = int(os.path.getmtime(job.wav_path)) if os.path.exists(job.wav_path) else 0
+    return {"state": state, "made": made, "lines": len(spoken), "to_voice": to_voice, "characters": characters,
             "needs_voice": sorted(waiting), "designs": job.args.voices == "elevenlabs"}
 
 

@@ -142,12 +142,10 @@ def design(job, book: Book, payload: dict, job_id: int) -> None:
     _offer(book, target.tag, "designed", items)
 
 
-def hear(job, book: Book, payload: dict, job_id: int) -> None:
+def audition(book: Book, term: str) -> None:
     """Record a word's sample sentence with its current respelling, in the voice of whoever says it."""
     from src import pronunciation
     from src.audio.tts_driver import FishAudioTTSDriver
-    _step(job, job_id, f"Recording “{payload['term']}”")
-    term = payload["term"]
     entry = book.words().get(term)
     if not entry:
         raise BookError("No such word.")
@@ -163,10 +161,37 @@ def hear(job, book: Book, payload: dict, job_id: int) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         driver.synthesize(text, dataclasses.replace(voice, speed=0.99), path + ".part.wav")
         os.replace(path + ".part.wav", path)
-    table = book.words()                       # read again: the screen may have changed it while we recorded
-    if term in table and table[term]["respelling"] == respelling:
-        table[term]["auditioned"] = respelling
-        book.save_words(table)
+
+
+def record_words(job, book: Book) -> None:
+    """Record every suggested pronunciation, so each can be played at once. A word that cannot be recorded can still
+    be recorded from the screen, so failures do not stop the job."""
+    todo = [t for t, e in book.words().items()
+            if e.get("status") != "rejected" and not os.path.exists(book.audition_path(t))]
+    if not todo:
+        return
+    failures = 0
+    with job.report.task("Recording pronunciations...", total=len(todo)) as (bar, task):
+        for done, term in enumerate(todo):
+            job.report.check()
+            bar.update(task, completed=done, description=f"Recording pronunciations: {term}")
+            try:
+                audition(book, term)
+                failures = 0
+            except Exception as e:
+                job.report.log(f"Could not record {term}: {type(e).__name__}: {str(e)[:150]}")
+                failures += 1
+                if failures == 3:                   # the speech service is not answering
+                    job.report.log("Leaving the other recordings to be made from the Pronunciation screen.")
+                    return
+
+
+def hear(job, book: Book, payload: dict, job_id: int) -> None:
+    """Record one word on request. It is about to be played, so it counts as heard."""
+    term = payload["term"]
+    _step(job, job_id, f"Recording “{term}”")
+    audition(book, term)
+    book.mark_heard(term)
 
 
 def _part_job(job, book: Book, number: int):
@@ -179,6 +204,7 @@ def _part_job(job, book: Book, number: int):
 
 # the activities of writing a part, and how each one's progress messages begin
 WRITING = [("Split the text into speakers", r"^Tagging paragraphs"),
+           ("Check who speaks", r"^Checking who speaks"),
            ("Direct the dialogue", r"^Enriching dialogue"),
            ("Direct the narration", r"^Directing "),
            ("Plan the scenes", r"^Scene sheet \("),
@@ -200,7 +226,7 @@ def script(job, book: Book, payload: dict, job_id: int) -> None:
                    "total": len(numbers)} if every else None
         checklist = job.report.bar.checklist = Checklist(WRITING, overall)
         if not os.getenv("FREESOUND_API_KEY"):
-            checklist.skip(4, "no Freesound key")
+            checklist.skip(5, "no Freesound key")
         _step(job, job_id, f"Part {number} of {len(numbers)}" if every else f"Writing part {number}")
         checklist.at(0)
         job.report.bar.show()
@@ -211,7 +237,7 @@ def script(job, book: Book, payload: dict, job_id: int) -> None:
             lost = part.reapply_edits()
             if lost:
                 job.report.log(f"{lost} of your changes have no matching line in the new script")
-        for index, activity in ((3, pipeline.scenes), (4, pipeline.sounds)):
+        for index, activity in ((4, pipeline.scenes), (5, pipeline.sounds)):
             checklist.at(index)
             job.report.bar.show()
             activity(job)

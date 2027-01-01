@@ -46,6 +46,35 @@ def gender_from_names(character, relationships: str, model_gender: str) -> str:
     return model_gender
 
 
+_PARENTS = re.compile(r"\bparents\b", re.I)
+_FATHERLY = re.compile(r"\b(father|dad|daddy|papa|appa)\b", re.I)
+_MOTHERLY = re.compile(r"\b(mother|mom|mum|mummy|mama|amma)\b", re.I)
+
+
+def split_parents(characters: list[DiscoveredCharacter]) -> list[DiscoveredCharacter]:
+    """One voice cannot be two people: "Akash's parents" becomes "Akash's father" and "Akash's mother", unless the
+    model has listed them already. The prompts ask for this; this catches the times they are not followed."""
+    taken = {n.lower() for c in characters for n in [c.canonical_name, *c.aliases] if not _PARENTS.search(n)}
+    number = max((int(c.tag.rsplit("_", 1)[1]) for c in characters if c.tag.rsplit("_", 1)[-1].isdigit()), default=0)
+    out = []
+    for c in characters:
+        if not _PARENTS.search(c.canonical_name) or c.is_narrator:
+            out.append(c)
+            continue
+        tag = c.tag
+        for word, pattern in (("father", _FATHERLY), ("mother", _MOTHERLY)):
+            name = _PARENTS.sub(word, c.canonical_name)
+            if name.lower() in taken:
+                continue
+            if tag is None:
+                number += 1
+                tag = f"CHARACTER_{number}"
+            aliases = [a for a in c.aliases if pattern.search(a) and a.lower() != name.lower()]
+            out.append(c.model_copy(update={"tag": tag, "canonical_name": name, "aliases": aliases}))
+            tag = None
+    return out
+
+
 class CharacterExtractor:
     def __init__(self, model_name: str):
         self.model_name = model_name
@@ -78,6 +107,8 @@ class CharacterExtractor:
             '  "aliases"    : other names/titles used for this person in the excerpt\n'
             '  "role_hint"  : one of protagonist | antagonist | supporting | narrator\n'
             '  "notes"      : brief text clues about age, gender, accent, or personality\n\n'
+            "Each element is ONE person, because each needs a voice of their own. Never list a couple or group as "
+            "one character: for \"Ravi's parents\" list \"Ravi's father\" and \"Ravi's mother\".\n"
             "If there is no narrator character (e.g. pure dialogue with no narrative voice), "
             "do not invent one.\n"
             "Output the JSON array and nothing else."
@@ -187,6 +218,8 @@ class CharacterExtractor:
             "Merge them into a deduplicated list of unique characters. Each item records how many windows it was "
             "seen in (\"windows_seen\"): a name seen in only one window and not clearly a person who acts or speaks "
             "(an animal, a crowd, a quotation, a generic group) is usually not a character.\n"
+            "Each entry is ONE person. Split a couple or group such as \"Ravi's parents\" into \"Ravi's father\" and "
+            "\"Ravi's mother\" when either speaks.\n"
             "Assign each character a stable short tag: CHARACTER_1, CHARACTER_2, … "
             "(use NARRATOR for the narrator if present). "
             "Order by importance (protagonists first, narrator last).\n\n"
@@ -301,7 +334,7 @@ class CharacterExtractor:
         if progress_callback:
             progress_callback("[cyan]Merging and deduplicating characters...[/cyan]", total_chunks, total_chunks)
 
-        return self._merge_sightings(all_sightings)
+        return split_parents(self._merge_sightings(all_sightings))
 
     # ------------------------------------------------------------------ #
     #  Pass 2.2 — Deep Profiling                                          #

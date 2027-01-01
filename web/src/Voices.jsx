@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { api } from './api.js'
 import CreditsAlert from './Credits.jsx'
-import { Progress, find } from './tasks.jsx'
+import PlayButton from './PlayButton.jsx'
+import { Progress, Trouble, active, find } from './tasks.jsx'
 
 export default function Voices({ book, send, base, busy, tasks }) {
   const [all, setAll] = useState(false)
@@ -85,11 +86,13 @@ export default function Voices({ book, send, base, busy, tasks }) {
             {c.locked && <span className="chip ok">Locked</span>}
           </div>
           {c.shares && <p>Shares the voice of {name(c.shares)}.</p>}
-          {c.has_voice
-            ? <audio controls preload="none" aria-label={`Voice of ${c.name}`}
-              src={`${base}/voices/${c.tag}/audio?v=${c.locked}`} />
-            : <p>No voice yet.</p>}
-          <div className="row">
+          <div className="row middle">
+            <PlayButton label={`the voice of ${c.name}`} disabled={busy || c.locked}
+              working={active(find(tasks, ['another', 'design'], { tag: c.tag }))}
+              src={c.has_voice ? `${base}/voices/${c.tag}/audio?v=${c.version}` : ''}
+              make={designing ? (book.can_design ? () => redesign(c.tag) : undefined)
+                : (book.has_library ? () => send('/tasks/another', 'POST', { tag: c.tag }) : undefined)} />
+            {!c.has_voice && <p>No voice yet.</p>}
             <button disabled={busy || !book.has_library || c.locked}
               onClick={() => send('/tasks/another', 'POST', { tag: c.tag })}>Find free voices</button>
             <button disabled={busy || !book.can_design || c.locked} onClick={() => redesign(c.tag)}>
@@ -101,7 +104,7 @@ export default function Voices({ book, send, base, busy, tasks }) {
               </button>
             )}
           </div>
-          <Progress task={find(tasks, ['another', 'design'], { tag: c.tag })} />
+          <Trouble task={find(tasks, ['another', 'design'], { tag: c.tag })} />
           {design?.tag === c.tag && (
             <form onSubmit={submit} className="stack">
               <label>Description of the voice
@@ -120,8 +123,8 @@ export default function Voices({ book, send, base, busy, tasks }) {
               <strong>On offer. The current voice stays until you pick one.</strong>
               {c.candidates.items.map((item) => (
                 <div className="row middle" key={item.n}>
-                  <audio controls preload="none" aria-label={`Offered voice ${item.n + 1}`}
-                    src={`${base}/voices/${c.tag}/candidates/${item.n}`} />
+                  <PlayButton label={`offered voice ${item.n + 1} for ${c.name}`}
+                    src={`${base}/voices/${c.tag}/candidates/${item.n}?v=${encodeURIComponent(item.note)}`} />
                   <span className="note">{item.note}</span>
                   <button disabled={busy} onClick={() => send(`/voices/${c.tag}/choose`, 'POST', { number: item.n })}>
                     Use this voice

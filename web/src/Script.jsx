@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
+import PlayButton from './PlayButton.jsx'
 import { Saved } from './fields.jsx'
-import { Progress, TaskBar, active, find, isBusy, tasksKey } from './tasks.jsx'
+import { Progress, TaskBar, Trouble, active, find, isBusy, tasksKey } from './tasks.jsx'
 
 const ROOMS = { '': 'From the place', none: 'No room sound', small: 'Small room', room: 'Room', corridor: 'Corridor',
   hall: 'Hall', outdoor: 'Outdoors' }
@@ -157,7 +158,8 @@ function Line({ line, part, send, busy, base, tasks, number, total, open, onOpen
   const [position, setPosition] = useState('before')
   useEffect(() => { setText(line.text) }, [line.text])
   const name = part.cast.find((c) => c.tag === line.speaker)?.name || line.speaker
-  const audio = `${base}/lines/${line.id}/audio?v=${encodeURIComponent(line.text + line.speaker)}`
+  const audio = `${base}/lines/${line.id}/audio?v=${line.take}-${encodeURIComponent(line.speaker)}`
+  const record = (again) => send('/tasks/preview', 'POST', { line_id: line.id, again })
 
   const addCue = async (e) => {
     e.preventDefault()
@@ -193,13 +195,13 @@ function Line({ line, part, send, busy, base, tasks, number, total, open, onOpen
             </label>
           </div>
           <div className="row middle">
-            {line.recorded && <audio controls preload="none" aria-label="This line" src={audio} />}
-            <button disabled={busy || active(recording)}
-              onClick={() => send('/tasks/preview', 'POST', { line_id: line.id, again: line.recorded })}>
-              {line.recorded ? 'Record again' : 'Record this line'}
-            </button>
+            <PlayButton label="this line" disabled={busy} working={active(recording)}
+              src={line.recorded ? audio : ''} make={() => record(false)} />
+            {line.recorded && (
+              <button disabled={busy || active(recording)} onClick={() => record(true)}>Record again</button>
+            )}
           </div>
-          <Progress task={recording} />
+          <Trouble task={recording} />
           {total > 1 && (
             <div className="row middle">
               {[['previous', number > 1, `This paragraph and all above to part ${number - 1}`],
@@ -251,16 +253,17 @@ function Sound({ target, sound, part, send, busy, base, tasks }) {
   return (
     <div className="stack">
       <div className="row middle">
-        {sound.found ? <audio controls preload="none" aria-label={sound.sound} src={`${url}?v=${encodeURIComponent(sound.sound)}`} />
-          : <span className="note">No sound file yet.</span>}
+        <PlayButton label={sound.sound} working={active(find(tasks, 'sound', { target }))}
+          src={sound.found ? `${url}?v=${encodeURIComponent(sound.sound)}` : ''} />
+        {!sound.found && <span className="note">No sound file yet.</span>}
         <button disabled={busy || !part.can_find} onClick={() => send('/tasks/sound', 'POST', { target })}>Find others</button>
         <button disabled={busy || !part.can_generate}
           onClick={() => send('/tasks/sound', 'POST', { target, generate: true })}>Generate (uses credits)</button>
       </div>
-      <Progress task={find(tasks, 'sound', { target })} />
+      <Trouble task={find(tasks, 'sound', { target })} />
       {sound.offers.map((o, i) => (
         <div key={o.file} className="row middle">
-          <audio controls preload="none" aria-label={o.name} src={`${url}?offer=${i}&v=${encodeURIComponent(o.file)}`} />
+          <PlayButton label={o.name} src={`${url}?offer=${i}&v=${encodeURIComponent(o.file)}`} />
           <span className="note">{o.name}, {o.by}</span>
           <button disabled={busy} onClick={() => send(`/sounds/${target}/choose`, 'POST', { offer: i })}>Use this</button>
         </div>

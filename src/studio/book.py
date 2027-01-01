@@ -408,6 +408,13 @@ class Book:
         self.save_words(table)
         return len(ready)
 
+    def mark_heard(self, term: str) -> None:
+        """The user has played the current spelling, so it may be approved with the others heard."""
+        table = self.words()
+        if term in table and os.path.exists(self.audition_path(term)):
+            table[term]["auditioned"] = table[term].get("respelling")
+            self.save_words(table)
+
     def audition_path(self, term: str) -> str:
         """Where the recording of a word's current respelling goes."""
         entry = self.words().get(term, {})

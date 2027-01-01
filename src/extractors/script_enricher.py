@@ -75,6 +75,26 @@ def polish(text: str) -> str:
     return " ".join(out)
 
 
+# Sounds a person can make after their last word; any other cue there has no words left to act on.
+_AFTERWARDS = _MOVABLE | {"sigh", "sniff", "sob", "sobbing", "crying", "gasp", "exhale", "shaky breath",
+                          "breathing hard", "pause", "long pause"}
+
+
+def tidy_tail(text: str) -> str:
+    """Move directions left after the last word to the start of the last sentence, or drop them if it has its own."""
+    end = re.search(r"(?:\s*\[[^\]]*\])+\s*$", text or "")
+    if not end:
+        return text
+    cues = re.findall(r"\[[^\]]*\]", end.group(0))
+    stranded = [c for c in cues if c.strip("[] ").lower() not in _AFTERWARDS]
+    if not stranded:
+        return text
+    sentences = ScriptEnricher._sentences(text[:end.start()])
+    if sentences and not sentences[-1].startswith("["):
+        sentences[-1] = "".join(stranded[:MAX_STACK]) + " " + sentences[-1]
+    return " ".join(sentences + [c for c in cues if c not in stranded])
+
+
 def _brackets(tags) -> str:
     """Directions as adjacent bracket cues, the layering form Fish documents: [tense][hushed], not [tense, hushed]."""
     return "".join(f"[{t.strip()}]" for t in tags if t.strip())
@@ -198,6 +218,7 @@ class ScriptEnricher:
                     else:
                         # the model altered the words (or returned nothing): keep its directions, not its rewrite
                         node.tts_text = apply_voice_tags(node.text, node.voice_tags)
+                    node.tts_text = tidy_tail(node.tts_text)
                 else:
                     # Fallback to verbatim
                     node.emotion = "neutral"
@@ -454,6 +475,16 @@ class ScriptEnricher:
             "- Use ONE main emotion per sentence (at most 2 tags in a row). When a line shifts emotion, put the new "
             "tag where the shift happens.\n"
             "- Truly plain, neutral lines stay untagged. Everything with feeling gets directed.\n\n"
+            "EMOTIONAL PEAKS (a parting, a quarrel, grief, shock, a confession, a reunion):\n"
+            "- The dialogues below are in story order, so judge each line by the whole scene around it, not by its own "
+            "words. A short, simple line said at such a moment is not a calm one.\n"
+            "- Direct what the VOICE DOES, not just the mood's name: [voice breaking], [crying], [sobbing], "
+            "[choked up], [sniff], [shaky breath], [trembling voice], [whispering voice], [shouting].\n"
+            "- Let it build across a speech, changing the direction at the sentence where it turns, e.g. 'I trusted "
+            "you with everything. [sniff] [voice breaking] Every secret. [crying] And you used it against me. "
+            "[sobbing] How could you do that to me.'\n"
+            "- Never use a mild label such as [thoughtful], [factual] or [fond] at a peak.\n"
+            "- Keep these for the moments that earn them, so that they stand out from ordinary conversation.\n\n"
             "RULES:\n"
             "1. DO NOT change, delete, reorder, or rewrite any word of SPOKEN_DIALOGUE. Only add bracketed tags, "
             "ellipses, dashes, or capitalisation.\n"

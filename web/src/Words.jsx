@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import PlayButton from './PlayButton.jsx'
 import { Saved } from './fields.jsx'
-import { Progress, active, find } from './tasks.jsx'
+import { Trouble, active, find } from './tasks.jsx'
 
 const STATUS = { waiting: 'Waiting', changed: 'Changed, not heard', approved: 'Approved', rejected: 'Rejected' }
 const PAGE = 50
@@ -45,11 +46,12 @@ export default function Words({ book, send, base, tasks }) {
                   <td><span className={`chip ${w.status === 'approved' ? 'ok' : w.status === 'changed' ? 'warn' : ''}`}>
                     {STATUS[w.status]}</span></td>
                   <td>
-                    {w.heard
-                      ? <audio controls preload="none" aria-label={`${w.term} spoken`}
-                        src={`${base}${path}/audio?v=${encodeURIComponent(w.respelling)}`} />
-                      : !active(job) && <button onClick={() => send('/tasks/hear', 'POST', { term: w.term })}>Record</button>}
-                    <Progress task={job} />
+                    <PlayButton label={w.term} working={active(job)}
+                      // a server started before "recorded" existed only says what has been heard
+                      src={(w.recorded ?? w.heard) ? `${base}${path}/audio?v=${encodeURIComponent(w.respelling)}` : ''}
+                      make={() => send('/tasks/hear', 'POST', { term: w.term })}
+                      onPlay={() => { if (!w.heard) send(`${path}/heard`) }} />
+                    <Trouble task={job} />
                   </td>
                   <td>
                     <div className="row">

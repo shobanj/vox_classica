@@ -47,13 +47,15 @@ def show(project_id: str, number: int):
                        "ambience": [{"sound": a, "found": i < len(files) and _is_sound(files[i]),
                                      "offers": part.offers(f"ambience-{s['id']}-{i}")}
                                     for i, a in enumerate(s.get("ambience", []))]})
-    words = {n.line_id: part.preview_file(n) != "" for n in nodes}
+    words = {n.line_id: part.preview_file(n) for n in nodes}
     return {
         "written": part.exists(), "can_undo": part.can_undo(), "scenes": scenes,
         "cast": sorted(({"tag": c.tag, "name": c.canonical_name} for c in part.book.cast()), key=lambda c: c["name"]),
         "lines": [{"id": n.line_id, "speaker": n.speaker_tag, "narration": n.node_type == "narration",
                    "text": n.tts_text or n.text, "paragraph_end": n.is_paragraph_end, "edited": n.line_id in edits,
-                   "recorded": words[n.line_id], "cues": cues.get(n.line_id, [])} for n in nodes],
+                   "recorded": bool(words[n.line_id]),
+                   "take": int(os.path.getmtime(words[n.line_id])) if words[n.line_id] else 0,
+                   "cues": cues.get(n.line_id, [])} for n in nodes],
         "lost": [{"id": k, "was": e["original"], "text": e.get("tagged", "")} for k, e in edits.items() if e.get("lost")],
         "can_find": bool(os.getenv("FREESOUND_API_KEY") or _env("FREESOUND_API_KEY")),
         "can_generate": bool(os.getenv("ELEVENLABS_API_KEY") or _env("ELEVENLABS_API_KEY")),

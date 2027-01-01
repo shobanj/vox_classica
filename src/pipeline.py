@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import Callable, Optional
 
 from rich.console import Console
+from rich.markup import escape
 
 from src.paths import DATA
 from src import lines, parts, stamps
@@ -390,6 +391,15 @@ def script(job: Job) -> None:
             from src.extractors.script_parser import ScriptParser
             nodes = ScriptParser(model_name=job.model).parse(
                 text, characters, progress_callback=job.report.updater(bar, task))
+
+            # A second reading for who speaks, before anything is built on the tags
+            from src.extractors import tag_checker
+            corrected = tag_checker.check(nodes, characters, job.model,
+                                          progress_callback=job.report.updater(bar, task, "[cyan]Phase 3: "))
+            if corrected:
+                job.report.log(f"  [dim]The second reading changed the speaker of {len(corrected)} line(s):[/dim]")
+                for node, before in corrected:
+                    job.report.log(f"    [dim]{before} -> {node.speaker_name}: {escape(node.text[:60])}[/dim]")
 
             from src.extractors.script_enricher import ScriptEnricher
             enricher = ScriptEnricher(model_name=job.model)

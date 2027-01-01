@@ -23,6 +23,40 @@ function Pause({ task }) {
   return null
 }
 
+// What a recording job has to say beside its round button: why it failed, or why it is taking a while
+export function Trouble({ task }) {
+  if (!task || !['failed', 'waiting'].includes(task.state)) return null
+  return (
+    <span className="row middle">
+      <State task={task} />
+      <button onClick={() => stop(task)}>{task.state === 'failed' ? 'Dismiss' : 'Stop'}</button>
+    </span>
+  )
+}
+
+// The audio of a part being made: a line of text with Pause and Stop. The round button shows how far it has got.
+export function Making({ task }) {
+  const now = task.steps.find((s) => s.state === 'running' && s.label !== 'Parts finished')
+  const doing = task.state === 'queued' ? 'Waiting for its turn' : task.state === 'paused' ? 'Paused'
+    : now ? `${now.label}${now.total > 0 ? `, ${now.done} of ${now.total}` : ''}` : task.step || 'Starting'
+  return (
+    <div className="row middle" id={`task-${task.id}`} aria-live="polite">
+      <span>{task.state === 'failed' ? '' : doing}</span>
+      {task.state === 'failed' || task.state === 'waiting' ? <Trouble task={task} /> : (
+        <>
+          <Pause task={task} />
+          <button onClick={() => stop(task)}>Stop</button>
+        </>
+      )}
+    </div>
+  )
+}
+
+export function fraction(task) {
+  const now = task?.steps.find((s) => s.state === 'running' && s.label !== 'Parts finished')
+  return now?.total > 0 ? now.done / now.total : null
+}
+
 // "Direct the dialogue (step 2 of 5)", for the one-line bar
 function current(task) {
   const activities = task.steps.filter((s) => s.label !== 'Parts finished')
@@ -94,10 +128,11 @@ export function Progress({ task }) {
 }
 
 export function TaskBar({ tasks, error, onClear }) {
-  const task = tasks.find((t) => t.state === 'running') || tasks.find((t) => active(t))
-    || tasks.findLast((t) => t.state === 'failed')
+  const long = tasks.filter((t) => !QUICK.includes(t.kind))    // a recording shows its progress on its own button
+  const task = long.find((t) => t.state === 'running') || long.find((t) => active(t))
+    || long.findLast((t) => t.state === 'failed')
   if (!task && !error) return null
-  const others = tasks.filter((t) => active(t) && t !== task).length
+  const others = long.filter((t) => active(t) && t !== task).length
   const show = () => document.getElementById(`task-${task.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   return (
     <div className="taskbar" role="status">

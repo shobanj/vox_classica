@@ -204,6 +204,9 @@ def analyse(job, project: dict, job_id: int) -> None:
             raise
         except Exception as e:                        # the book is usable without suggestions
             job.report.log(f"Pronunciation suggestions skipped: {type(e).__name__}: {e}")
+    from src.studio import tasks
+    from src.studio.book import Book
+    tasks.record_words(job, Book(project))
 
 
 def _beat(job_id: int, stop: threading.Event) -> None:

@@ -66,7 +66,7 @@ def _namelike(w: str) -> bool:
 def _heading(line: str):
     """(kind, writer) if the line is a document heading, else None. writer '' = nobody in particular."""
     s = line.strip()
-    if not s or len(s) > 80:
+    if not s or len(s) > 80 or s[0].islower():     # "cutting her out of her life": the middle of a sentence
         return None
     m = _OWNED.match(s)
     if m and _TAIL_OK.match(m.group("rest")) and _namelike(m.group("w")):
@@ -97,7 +97,8 @@ def detect(book_text: str) -> list[dict]:
     lines = book_text.split("\n")
     for i, line in enumerate(lines):
         h = _heading(line)
-        if h:
+        # a heading opens a paragraph; a line that only wraps on from the one above is prose
+        if h and (i == 0 or not lines[i - 1].strip()):
             kind, writer = h
             snippet = " ".join(" ".join(lines[i + 1:i + 4]).split())[:80]
             entries.append({"start_line": i + 1, "heading": line.strip(), "kind": kind, "writer": writer,
@@ -136,6 +137,8 @@ def refresh(book: str, book_text: str, characters: list) -> tuple[list[dict], li
     Returns (entries, notes about what fell back to the default narrator)."""
     detected = detect(book_text)
     if not detected:
+        if load(book):               # stretches found earlier that are not headings after all
+            save(book, [])
         return [], []
     old = {(e["start_line"], e["heading"]): e for e in load(book)}
     entries, notes = [], []

@@ -99,3 +99,16 @@ label.inline { flex-direction: row; align-items: center; gap: 8px; }
 .mark.stale { color: #b35c00; font-weight: 700; }
 .reset { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
 .tabs a { white-space: nowrap; padding-left: 10px; padding-right: 10px; }
+.player { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
+button.round { flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--accent); }
+button.round svg { width: 44px; height: 44px; }
+button.round .track { fill: #e3f0ef; stroke: #c5dfdd; stroke-width: 3; }
+button.round .ring { fill: none; stroke: var(--accent); stroke-width: 3; transform: rotate(-90deg); transform-origin: 22px 22px; }
+button.round .spin { animation: spin 1s linear infinite; }
+button.round.working:disabled { opacity: 1; }
+@keyframes spin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { button.round .spin { animation-duration: 4s; } }
+.seek { display: inline-flex; align-items: center; gap: 8px; }
+.seek input[type="range"] { width: min(260px, 45vw); min-height: 24px; }
+.seek .note { white-space: nowrap; }

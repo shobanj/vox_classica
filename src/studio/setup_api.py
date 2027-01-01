@@ -48,6 +48,8 @@ def _character(book: Book, c, counts: dict, duplicates: dict) -> dict:
             "inferred": vp.inferred, "missing": missing, "mentions": counts.get(c.tag, 0),
             "duplicate_of": duplicates.get(c.tag, ""), "shares": vp.same_voice_as,
             "has_voice": bool(book.voice_file(c)), "locked": vp.voice_locked,
+            # changes when the recording does, so a player does not go on playing the old one
+            "version": int(os.path.getmtime(book.voice_file(c))) if book.voice_file(c) else 0,
             "candidates": book.candidates(c.tag)}
 
 
@@ -63,9 +65,10 @@ def book_state(project_id: str):
         status = ("rejected" if e.get("status") == "rejected" else
                   "changed" if e.get("edited") and not heard else
                   "approved" if e.get("status") == "approved" else "waiting")
+        recorded = os.path.exists(book.audition_path(term))
         words.append({"term": term, "respelling": e.get("respelling", ""), "ipa": e.get("ipa", ""),
                       "sample": e.get("sample", ""), "status": status,
-                      "heard": heard and os.path.exists(book.audition_path(term))})
+                      "recorded": recorded, "heard": heard and recorded})
     return {"cast": [_character(book, c, counts, duplicates) for c in cast], "can_undo": book.can_undo(),
             "documents": book.documents(), "own_documents": book.own_documents(), "words": words,
             "main_mentions": MAIN_MENTIONS, "to_design": to_design, "voice_source": _voice_source(book),
@@ -169,6 +172,14 @@ def change_word(project_id: str, term: str, body: dict = Body(...)):
 @router.post("/words-approve-heard")
 def approve_heard(project_id: str):
     return {"approved": _apply(_editable(project_id).approve_heard)}
+
+
+@router.post("/words/{term}/heard")
+def heard_word(project_id: str, term: str):
+    book = _book(project_id)
+    # playing is allowed at any time; while a job holds the project, the word is just not marked
+    if not db.active_kinds(project_id) & set(REWRITE_CAST):
+        book.mark_heard(term)
 
 
 @router.get("/words/{term}/audio")
